@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn nc_strerror(ncerr: c_int) -> *const c_char;
 }
 
+pub const NC_CHAR: c_int = 2;
 pub const NC_SHORT: c_int = 3;
 pub const NC_INT: c_int = 4;
 pub const NC_FLOAT: c_int = 5;

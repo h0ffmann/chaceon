@@ -111,7 +111,11 @@ pub fn write(m: &ModDef, path: &str) {
     o.fs(&m.icescales);
     o.text(&m.caltype, 8);
     o.l(m.cmprtrck);
-    o.fs(&[m.iicehfac, m.iicehdisp, m.iiceddisp, m.iicefdisp, m.btbeta, m.aaircmin, m.aairgb]);
+    o.fs(&[m.iicehfac, m.iicehdisp, m.iiceddisp, m.iicefdisp, m.btbeta]);
+    if let Some(enabled) = m.ic_numerics {
+        o.l(enabled);
+    }
+    o.fs(&[m.aaircmin, m.aairgb]);
     o.end();
 
     o.d(m.gridshift);
@@ -162,6 +166,10 @@ pub fn write(m: &ModDef, path: &str) {
     o.fs(&m.fwtable);
     o.end();
 
+    if let Some(rwindc) = m.rwindc {
+        o.f(rwindc);
+        o.end();
+    }
     o.fs(&[m.slnc1, m.fspm, m.fshf]);
     o.end();
 
@@ -177,10 +185,15 @@ pub fn write(m: &ModDef, path: &str) {
     o.fs(&[m.sstxftf, m.sstxftftail, m.sstxftwn, m.sstxftf, m.sstxftwn, m.ssdsbrf1, m.ssdsbrf2]);
     o.i(m.ssdsbrfdf);
     o.fs(&[m.ssdsbck, m.ssdsabk, m.ssdspbk, m.ssdsbint, m.ffxpm, m.ffxfm, m.ffxfa, m.ssdshck]);
-    o.fs(&[m.delust, m.deltail, m.deltauw, m.delu, m.delalp]);
-    o.fs(&m.taut);
-    o.fs(&m.tauhft);
-    o.fs(&m.tauhft2);
+    let stress = |o: &mut Out| {
+        o.fs(&[m.delust, m.deltail, m.deltauw, m.delu, m.delalp]);
+        o.fs(&m.taut);
+        o.fs(&m.tauhft);
+    };
+    if !m.is_ww3_gpu() {
+        stress(&mut o);
+        o.fs(&m.tauhft2);
+    }
     o.is(&m.iktab);
     o.fs(&m.dcki);
     o.fs(&m.qbi);
@@ -188,9 +201,20 @@ pub fn write(m: &ModDef, path: &str) {
     o.fs(&m.satweights);
     o.i(m.dikcumul);
     o.fs(&m.cumulw);
+    o.fs(&m.sintailpar);
+    o.fs(&m.capchnk);
     o.end();
+    if m.is_ww3_gpu() {
+        stress(&mut o);
+        o.end();
+        if m.ttauwshelter > 0. {
+            o.fs(&m.tauhft2);
+            o.end();
+        }
+    }
 
     o.fs(&[m.snlc1, m.lam, m.kdcon, m.kdmn, m.snls1, m.snls2, m.snls3]);
+    o.is(&m.nl1_extra);
     o.end();
 
     o.f(m.sbtc1);

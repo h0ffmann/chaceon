@@ -8,7 +8,7 @@ All at metocean/WW3 `92e2cf66`, built for `STAB0` and `FLX0`.
 
 **Status: `spirv`** in `rust/ports.tsv`: byte-identical whole runs with this kernel chained in the time loop on
 lavapipe, with `VA` resident (`scripts/spirv_pair.sh`, `rust/port_report/W3PRO3.md`), and bit-identical on every
-capture. It has run on no GPU ⚠.
+capture. For the separate ST4 runs on the RTX 4090, see the [ww3-gpu comparisons](../../docs/log/2026-12-21-ww3-gpu-matrix.md).
 
 ## Comparison with the reference
 

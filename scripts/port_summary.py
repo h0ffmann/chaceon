@@ -28,11 +28,15 @@ AREAS = [
 PREPROCESSORS = ["ww3_prep", "ww3_prnc"]
 
 
-# Rust evidence, weakest last. A real GPU has no verdict yet, so its count is a constant until one exists.
-EVIDENCE = ["spirv", "host", "routine", "translated"]
+# Rust evidence, weakest last.
+EVIDENCE = ["cuda", "spirv", "host", "routine", "translated"]
 # Rust files the ledger has no row for. The first prefix that matches wins; a file in none stops the script.
 # None means a verification tool, which is not port code and is counted apart.
 UNLEDGERED = [
+    # Keep shared math at host level. The CUDA badge counts only the dedicated runner.
+    ("rust/crates/ww3-kernels/src/mvec", "host"),
+    ("rust/crates/ww3-kernels/src/fork_math.rs", "host"),
+    ("rust/crates/ww3-kernels/build.rs", None),
     ("rust/crates/ww3-host/src/capture.rs", None),
     ("rust/crates/ww3-host/", "host"),
     ("rust/crates/ww3-kernels/", "spirv"),
@@ -40,8 +44,9 @@ UNLEDGERED = [
     ("rust/gpu-spirv/shader/", "spirv"),
     ("rust/gpu-spirv/builder/", None),
     ("rust/gpu-cuda/builder/", None),
-    # Compiled to PTX and never executed.
+    # Only three entry points exercised on CUDA. Keep the mixed file partial.
     ("rust/gpu-cuda/kernels/", "translated"),
+    ("rust/tools/spirv_shel/src/cuda.rs", "cuda"),
     ("rust/tools/spirv_shel/", "spirv"),
     ("rust/tools/ww3_strt/", "host"),
     ("rust/tools/ww3_prep/", "host"),
@@ -155,7 +160,7 @@ def build_badges(fortran, ev):
                       badge("Rust ported", f"{fmt(ported)} lines", "blue"),
                       badge("Rust CPU validated", f"{fmt(cpu)} lines", "brightgreen"),
                       badge("Rust SPIR-V on CPU Vulkan", f"{fmt(ev['spirv'])} lines", "yellowgreen"),
-                      badge("Rust GPU validated", "0 lines", "red"),
+                      badge("Rust GPU validated", f"{fmt(ev['cuda'])} lines", "blue"),
                       BADGES_END])
 
 
@@ -176,6 +181,9 @@ def build():
     for line in (ROOT / "rust/ports.tsv").read_text().splitlines():
         c = line.split("\t")
         if line.startswith("#") or c[0] == "routine":
+            continue
+        # Fork-only routines have no source lines at the MetOcean pin.
+        if c[0].startswith("ww3-gpu:"):
             continue
         if c[0] in seen:
             continue
@@ -208,7 +216,7 @@ def build():
           "code reached, comments included, so a share is an upper bound on what was exercised, and it counts only "
           "the switches of `switch_chaceon_shrd`. *Partial* is `translated`: Rust exists and is not fully reached.", ""]
     o += ["| Rust by evidence, code lines | Lines |", "|---|---:|",
-          "| Real GPU: byte-identical whole runs | 0 |",
+          f"| Real GPU: byte-identical whole runs (CUDA driver backend) | {fmt(ev['cuda'])} |",
           f"| SPIR-V on CPU Vulkan (lavapipe); its kernels also natively on the CPU | {fmt(ev['spirv'])} |",
           f"| Native on the CPU only | {fmt(ev['host'])} |",
           f"| Every captured call identical, no whole-run verdict | {fmt(ev['routine'])} |",
@@ -219,7 +227,7 @@ def build():
           f"are not comments or preprocessor lines, every switch included, out of {fmt(model['lines'])} lines with "
           "comments; WW3's regtest programs are not port targets. They are compared against Rust lines that are not blank or `//` "
           "comments. The two languages' lines are not the same unit, so the ratio is not a percentage of the port. "
-          "*CPU validated* is the first two rows. **SPIR-V on CPU Vulkan is compiled for a GPU API but runs on a CPU, "
+          "*CPU validated* sums the CPU Vulkan and native CPU rows. **SPIR-V on CPU Vulkan is compiled for a GPU API but runs on a CPU, "
           "so it does not count as GPU validated.** A Rust file counts at the weakest ledger row pointing at it, "
           "which never overclaims and understates `shel.rs` and `gridpre.rs`, partly reached only through "
           "`W3WAVE` and `W3NMLGRID`.", ""]

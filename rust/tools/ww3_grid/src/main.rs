@@ -9,6 +9,8 @@ fn main() {
     if first == "--roundtrip" {
         let (src, dst) = (args.next().expect("mod_def.ww3 to read"), args.next().expect("file to write"));
         ww3_host::iogr::write(&ww3_host::moddef::ModDef::read(&src), &dst);
+    } else if first == "--ww3-gpu" {
+        ww3_host::gridpre::run_for_grid(&args.next().expect("case directory"), true);
     } else {
         ww3_host::gridpre::run(&first);
     }

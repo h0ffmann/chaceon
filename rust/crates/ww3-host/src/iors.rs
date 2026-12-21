@@ -8,9 +8,14 @@ use crate::wtime::Time;
 use ww3_kernels::real::Real;
 
 const IDSTR: &str = "WAVEWATCH III RESTART FILE";
-const VERINI: &str = "2021-05-28";
+// WW3@5123f40d model/src/w3iorsmd.F90:73 and MetOcean@92e2cf66.
+fn verini(m: &ModDef) -> &'static str {
+    if m.is_ww3_gpu() { "2024-04-26" } else { "2021-05-28" }
+}
 /// `NOGRP*NGRPP` of `FLOGRR`, every entry false here.
-const FLOGRR: usize = 10 * 25;
+fn flag_count(m: &ModDef) -> usize {
+    10 * crate::iogo::output_columns(m)
+}
 
 /// `LRECL` in bytes.
 fn lrecl(nspec: usize) -> usize {
@@ -30,6 +35,9 @@ pub struct State {
     pub tlev: Time,
     pub tice: Time,
     pub trho: Time,
+    // WW3@5123f40d model/src/w3iorsmd.F90:913,1153,1472-1475.
+    pub tic1: Time,
+    pub tic5: Time,
     /// 2 for a full restart, 0 for a cold start, 1 for one from the wind, 4 for a calm one.
     pub rstype: i32,
 }
@@ -83,6 +91,8 @@ pub fn read(path: &str, m: &ModDef, time: Time, mapsta: &mut [i32], mapst2: &mut
         tlev: [-1, 0],
         tice: [-1, 0],
         trho: [-1, 0],
+        tic1: [-1, 0],
+        tic5: [-1, 0],
         rstype: 4,
     };
     let Ok(b) = std::fs::read(path) else { return s };
@@ -118,6 +128,10 @@ pub fn read(path: &str, m: &ModDef, time: Time, mapsta: &mut [i32], mapst2: &mut
     let mut rec = nsea + 3;
     let p = l * (rec - 1);
     (s.tlev, s.tice, s.trho) = ([int(p), int(p + 4)], [int(p + 8), int(p + 12)], [int(p + 16), int(p + 20)]);
+    if m.is_ww3_gpu() {
+        s.tic1 = [int(p + 24), int(p + 28)];
+        s.tic5 = [int(p + 32), int(p + 36)];
+    }
     let field = |v: &mut [Real], rec: &mut usize| {
         for i in 0..nsea {
             if i % size == 0 {
@@ -156,11 +170,11 @@ pub fn write(path: &str, m: &ModDef, s: &mut State, time: Time, mapsta: &[i32], 
     let mut f = Stream { b: Vec::new() };
 
     let mut h = pad(IDSTR, 26);
-    h.extend(pad(VERINI, 10));
+    h.extend(pad(verini(m), 10));
     h.extend(pad(&m.gname, 30));
     h.extend(pad("FULL", 4));
     h.extend(ibytes(&[nsea as i32, ns as i32]));
-    h.extend(vec![0; FLOGRR * 4]);
+    h.extend(vec![0; flag_count(m) * 4]);
     f.record(1, l, &h);
     f.record(2, l, &ibytes(&time));
     for isea in 1..=nsea {
@@ -168,7 +182,12 @@ pub fn write(path: &str, m: &ModDef, s: &mut State, time: Time, mapsta: &[i32], 
     }
 
     let mut rec = nsea + 3;
-    f.record(rec, l, &ibytes(&[s.tlev[0], s.tlev[1], s.tice[0], s.tice[1], s.trho[0], s.trho[1]]));
+    let mut dates = [s.tlev, s.tice, s.trho].concat();
+    if m.is_ww3_gpu() {
+        dates.extend(s.tic1);
+        dates.extend(s.tic5);
+    }
+    f.record(rec, l, &ibytes(&dates));
     let parts = |f: &mut Stream, v: &[Real], rec: &mut usize| {
         for c in v[1..=nsea].chunks(size) {
             *rec += 1;
@@ -203,11 +222,11 @@ pub fn write_start(path: &str, m: &ModDef, kind: &str, va: &[Real]) {
     let l = lrecl(ns);
     let mut f = Stream { b: Vec::new() };
     let mut h = pad(IDSTR, 26);
-    h.extend(pad(VERINI, 10));
+    h.extend(pad(verini(m), 10));
     h.extend(pad(&m.gname, 30));
     h.extend(pad(kind, 4));
     h.extend(ibytes(&[nsea as i32, ns as i32]));
-    h.extend(vec![0; FLOGRR * 4]);
+    h.extend(vec![0; flag_count(m) * 4]);
     f.record(1, l, &h);
     if kind == "COLD" {
         for isea in 1..=nsea {

@@ -11,7 +11,7 @@
 use crate::constants::{GRAV, KAPPA, NU_AIR, TPI, TPIINV};
 use crate::real::Real;
 use crate::util::{pow2, pow3, pow4, pow5};
-use ww3_libm::{atan2f, expf, log10f, logf, powf, sincosf, sqrtf, tanhf};
+use ww3_libm::{expf, logf, powf, sincosf, sqrtf};
 
 pub const ITAUMAX: i32 = 200;
 pub const JUMAX: i32 = 200;
@@ -26,6 +26,7 @@ pub const TAUWMAX: Real = 2.2361;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sin4Params {
+    pub ww3_gpu: u32,
     pub nk: i32,
     pub nth: i32,
     pub nspec: i32,
@@ -164,7 +165,7 @@ pub fn w3sin4(
     let (pturb, pvisc);
     if swell!(4) > 0. {
         if swell!(7) > 0. {
-            let smooth = 0.5 * tanhf((re - swell!(4)) / swell!(7));
+            let smooth = 0.5 * crate::fork_math::tanh((re - swell!(4)) / swell!(7), p.ww3_gpu);
             pturb = 0.5 + smooth;
             pvisc = 0.5 - smooth;
         } else if re <= swell!(4) {
@@ -188,7 +189,7 @@ pub fn w3sin4(
         fu = swell!(3).abs();
         fud = swell!(2);
         let aorb = 2. * sqrtf(aorb);
-        let xi = (log10f((aorb / z0noz).max(3.)) - ABMIN) / p.delab;
+        let xi = (crate::fork_math::log10((aorb / z0noz).max(3.), p.ww3_gpu) - ABMIN) / p.delab;
         let ind = (SIZEFWTABLE - 1).min(xi as i32);
         let deli1 = (xi - ind as Real).min(1.);
         let deli2 = 1. - deli1;
@@ -196,21 +197,22 @@ pub fn w3sin4(
     }
 
     // 2.  Diagonal
-    let ust = ustar.max(0.0001);
+    let ust = if p.ww3_gpu != 0 { ustar } else { ustar.max(0.0001) };
     let (sin_d, cos_d) = sincosf(usdir);
     let taux = pow2(ust) * cos_d;
     let tauy = pow2(ust) * sin_d;
 
     // STRESSSTAB(3,1:2) and STRESSSTABN(3,1:2)
     let (mut st1, mut st2, mut stn1, mut stn2) = (0., 0., 0., 0.);
-    let const0 = p.bbeta * drat / pow2(KAPPA);
+    // WW3@5123f40d model/src/w3src4md.F90:606-607 rounds CONST1 before multiplying by DRAT.
+    let const0 = if p.ww3_gpu != 0 { p.bbeta / pow2(KAPPA) * drat } else { p.bbeta * drat / pow2(KAPPA) };
 
     let (mut cosu, mut sinu) = (0., 0.);
     each!(ik, 1, nk, {
         let taupx = taux - shelter * st1;
         let taupy = tauy - shelter * st2;
         let ustp = powf(pow2(taupx) + pow2(taupy), 0.25).min(ust.max(0.3));
-        let usdirp = atan2f(taupy, taupx);
+        let usdirp = crate::fork_math::atan2(taupy, taupx, p.ww3_gpu);
         let (sn, cs) = sincosf(usdirp);
         cosu = cs;
         sinu = sn;
@@ -295,7 +297,7 @@ pub fn w3sin4(
     let taupx = taux - shelter * xstress;
     let taupy = tauy - shelter * ystress;
     let ustp = powf(pow2(taupx) + pow2(taupy), 0.25);
-    let usdirp = atan2f(taupy, taupx);
+    let usdirp = crate::fork_math::atan2(taupy, taupx, p.ww3_gpu);
 
     let ust = ustp;
     // finds the values in the tabulated stress TAUHFT
@@ -350,6 +352,8 @@ pub fn w3sin4(
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spr4Params {
+    pub cumsigp: Real,
+    pub ww3_gpu: u32,
     pub nk: i32,
     pub nth: i32,
     pub nspec: i32,
@@ -481,12 +485,19 @@ pub fn w3spr4(
     each!(ik, 1, nk, {
         w[ix!(o_eb, ik)] = 0.;
         w[ix!(o_eb2, ik)] = 0.;
+        // WW3@c0eacbc4 w3src4md.F90:296-301 rounds SIGFAC before the directional sum.
+        let sigfac = if p.ww3_gpu != 0 { powf(sg!(ik), p.cumsigp) * dd!(ik) / cg!(ik) } else { 0. };
         each!(ith, 1, nth, {
             let is = ith + (ik - 1) * nth;
             let av = a[ix!(spec_off, is)];
             w[ix!(o_eb, ik)] = w[ix!(o_eb, ik)] + av;
-            elcs = elcs + av * ecos[ix!(0, is)] * dd!(ik) / cg!(ik);
-            elsn = elsn + av * esin[ix!(0, is)] * dd!(ik) / cg!(ik);
+            if p.ww3_gpu != 0 {
+                elcs = elcs + av * ecos[ix!(0, is)] * sigfac;
+                elsn = elsn + av * esin[ix!(0, is)] * sigfac;
+            } else {
+                elcs = elcs + av * ecos[ix!(0, is)] * dd!(ik) / cg!(ik);
+                elsn = elsn + av * esin[ix!(0, is)] * dd!(ik) / cg!(ik);
+            }
             if llws[ix!(spec_off, is)] != 0 {
                 w[ix!(o_eb2, ik)] = w[ix!(o_eb2, ik)] + av;
             }
@@ -494,7 +505,7 @@ pub fn w3spr4(
         });
     });
 
-    let dlwmean = atan2f(elsn, elcs);
+    let dlwmean = crate::fork_math::atan2(elsn, elcs, p.ww3_gpu);
 
     // 2.  Integrate over wavenumbers
     each!(ik, 1, nk, {
@@ -503,10 +514,10 @@ pub fn w3spr4(
         let (eb, eb2) = (w[ix!(o_eb, ik)], w[ix!(o_eb2, ik)]);
         emean = emean + eb;
         fmean = fmean + eb / sg!(ik);
-        fmean1 = fmean1 + eb * powf(sg!(ik), 2. * p.wwnmeanptail);
-        wnmean = wnmean + eb * powf(wn[ix!(cg_off, ik)], p.wwnmeanp);
+        fmean1 = fmean1 + eb * crate::mvec::pow(sg!(ik), 2. * p.wwnmeanptail, ik, nk, p.ww3_gpu);
+        wnmean = wnmean + eb * crate::mvec::pow(wn[ix!(cg_off, ik)], p.wwnmeanp, ik, nk, p.ww3_gpu);
         emeanws = emeanws + eb2;
-        fmeanws = fmeanws + eb2 * powf(sg!(ik), 2. * p.wwnmeanptail);
+        fmeanws = fmeanws + eb2 * crate::mvec::pow(sg!(ik), 2. * p.wwnmeanptail, ik, nk, p.ww3_gpu);
     });
 
     // 3.  Add tail beyond discrete spectrum and get mean pars

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! `DISTAB` and `WAVNU1` (`model/src/w3dispmd.F90:551-682`, `:84-201`).
 
-use crate::insin4::wavnu2_cg;
+use crate::insin4::wavnu2_cg_for_grid;
 use ww3_kernels::constants::GRAV;
 use ww3_kernels::real::Real;
 use ww3_libm::sqrtf;
@@ -19,13 +19,17 @@ pub struct Dispersion {
 
 impl Dispersion {
     pub fn new() -> Self {
+        Self::for_grid(false)
+    }
+
+    pub fn for_grid(fork: bool) -> Self {
         let n1max = NAR1D as i32 - 1;
         let simax = sqrtf(GRAV * DFAC);
         let dsie = simax / n1max as Real;
         let (mut ewn1, mut ecg1) = (vec![0.; NAR1D + 1], vec![0.; NAR1D + 1]);
         ecg1[0] = sqrtf(GRAV);
         for i in 1..=n1max + 1 {
-            let (k, cg) = wavnu2_cg(i as Real * dsie, 1., 1.0e-7, 15);
+            let (k, cg) = wavnu2_cg_for_grid(i as Real * dsie, 1., 1.0e-7, 15, fork);
             ewn1[i as usize] = k;
             ecg1[i as usize] = cg;
         }

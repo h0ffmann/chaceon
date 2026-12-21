@@ -18,7 +18,7 @@ use crate::sds4::{self, Sds4Params, Sds4Point, w3sds4};
 use crate::sin4::{Sin4Out, Sin4Params, Sin4Point, Spr4Out, Spr4Params, Spr4Point, w3sin4, w3spr4};
 use crate::snl1::{self, Snl1Params, w3snl1};
 use crate::util::{pow3, pow4, sign};
-use ww3_libm::{expf, logf, sincosf, sqrtf, tanhf};
+use ww3_libm::{expf, logf, sincosf, sqrtf};
 
 pub const SRCE_DIRECT: i32 = 0;
 pub const SRCE_IMP_POST: i32 = 1;
@@ -527,7 +527,7 @@ pub fn w3srce(
         each!(is, 1, nspec, {
             v!(llws, is) = 1;
         });
-        ustar = 0.001;
+        ustar = if p.sin.ww3_gpu != 0 { 0. } else { 0.001 };
         ustdir = 0.;
     } else {
         spr4!();
@@ -538,8 +538,9 @@ pub fn w3srce(
     each!(is, 1, nspec, {
         v!(specinit, is) = sp!(is);
     });
+    // WW3@5123f40d model/src/w3srcemd.F90:1399,2356 divides by USTAR without the MetOcean floor.
     let fage: Real = 0.;
-    ustar = ustar.max(0.001);
+    if p.sin.ww3_gpu == 0 { ustar = ustar.max(0.001); }
     let mut fhigh = ((p.ffxfm + fage) * fmean1.max(fmeanws)).max(p.ffxpm / ustar);
 
     let mut phinl: Real = 0.;
@@ -650,15 +651,15 @@ pub fn w3srce(
         tauwny = tauwny + tauway * drat * dt;
 
         spr4!();
-        let fage = p.ffxfa * tanhf(0.3 * u10abs * fmeanws * TPI / GRAV);
+        let fage = p.ffxfa * crate::fork_math::tanh(0.3 * u10abs * fmeanws * TPI / GRAV, p.sin.ww3_gpu);
         let fh1 = (p.ffxfm + fage) * fmean1;
-        ustar = ustar.max(0.001);
+        if p.sin.ww3_gpu == 0 { ustar = ustar.max(0.001); }
         let fh2 = p.ffxpm / ustar;
         fhigh = sg!(nk).min(fh1.max(fh2));
         let nkh = nkh1.min((p.facti2 + p.facti1 * logf(fhigh.max(1.0e-7))) as i32).max(2);
 
         if dttot >= 0.9999 * dtg {
-            let hm = p.fhmax * tanhf(wnmean * pt.d_inp.max(0.)) / wnmean.max(1.0e-4);
+            let hm = p.fhmax * crate::fork_math::tanh(wnmean * pt.d_inp.max(0.), p.sin.ww3_gpu) / wnmean.max(1.0e-4);
             let em = hm * hm / 16.;
             if emean > em && emean > 1.0e-30 {
                 each!(is, 1, nspec, {

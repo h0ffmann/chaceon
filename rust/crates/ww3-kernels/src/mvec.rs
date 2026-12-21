@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MPL-2.0
+//! A single lane of the x86-64 glibc 2.44 SSE4 expf and powf algorithms.
+//! The fork uses four-lane groups followed by scalar calls for the remainder.
+//! See ww3-gpu/kokkos/tools/libm_bits/glibc_mathf.hpp:487-503,655-692.
+#[cfg(ww3_mvec)]
+use crate::mvec_tables::*;
+#[cfg(ww3_mvec)]
+include!(concat!(env!("OUT_DIR"), "/pow_tables.rs"));
+
+pub const AVAILABLE: bool = cfg!(ww3_mvec);
+use ww3_libm::{expf, powf};
+
+pub fn exp(x: f32, lane: i32, n: i32, fork: u32) -> f32 {
+    if fork == 0 || lane > n / 4 * 4 || x.to_bits() & 0x7fffffff > 0x42aeac4f {
+        return expf(x);
+    }
+    let f = f32::from_bits;
+    let m = x * f(0x3fb8aa3b) + f(0x4b400000);
+    let k = m - f(0x4b400000);
+    let r = (x - k * f(0x3f317200)) - k * f(0x35bfbe8e);
+    let mut p = f(0x3c07d9fe) * r + f(0x3d2b8392);
+    p = p * r + f(0x3e2aacac);
+    p = p * r + f(0x3effff34);
+    p = p * r + f(0x3f7ffffe);
+    f((m.to_bits() + 127) << 23) * (r * p + 1.)
+}
+
+// The host rejects the fork at grid selection when the reference tables are absent.
+#[cfg(not(ww3_mvec))]
+pub fn pow(x: f32, y: f32, _: i32, _: i32, _: u32) -> f32 {
+    powf(x, y)
+}
+
+#[cfg(ww3_mvec)]
+pub fn pow(x: f32, y: f32, lane: i32, n: i32, fork: u32) -> f32 {
+    if fork == 0
+        || lane > n / 4 * 4
+        || (x.to_bits().wrapping_sub(0x80800000) as i32) >= -16777217
+        || !y.is_finite()
+    {
+        return powf(x, y);
+    }
+    let f = f64::from_bits;
+    let bits = (x as f64).to_bits();
+    let scaled = f((bits & 0x000fffffffffffff) | 0x3f50000000000000);
+    let mantissa = x.to_bits() & 0x7fffff;
+    let (mut lo, mut hi) = (0, START.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if START[mid] <= mantissa {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let r = RCP[lo] as usize;
+    let q = scaled * r as f64 - 1.;
+    let bias = if r > 724 { 1023. } else { 1022. };
+    let t = (f(0x3fd55555555543c5) * q + f(0xbfdffffffffff81f)) * (q * q);
+    let s = f(LOG[r - 512]) + (q + t);
+    let v = (((bits >> 52) as f64 - bias) * f(0x3fe62e42fefa39ef) + s) * y as f64;
+    if (v.to_bits() >> 32) & 0x7fffffff > 0x4059fe36 {
+        return powf(x, y);
+    }
+    let shift = f(0x4338000000000000);
+    let w = f(0x40a71547652b82fe) * v;
+    let tt = (w - 0.5) + shift;
+    let frac = (w - (tt - shift)) * f(0x3f362f3904051fa1);
+    let tb = tt.to_bits();
+    let base = f(EXP[(tb & 2047) as usize]);
+    f((base + frac * base)
+        .to_bits()
+        .wrapping_add((tb >> 11) << 52)) as f32
+}

@@ -402,7 +402,7 @@ pub fn run(dir: &str) {
 
     // 9. E(sigma) to N(k)
     if itype != 3 && itype != 5 {
-        let disp = Dispersion::new();
+        let disp = Dispersion::for_grid(m.is_ww3_gpu());
         for isea in 1..=nsea {
             let depth = dmin.max(-m.zb[isea - 1]);
             for ik in 1..=nk {

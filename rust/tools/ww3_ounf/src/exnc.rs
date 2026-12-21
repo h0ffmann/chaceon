@@ -406,7 +406,30 @@ impl Ounf {
     /// `META(I) = GETMETA (IFI, IFJ, ICOMP=I, IPART=IPART)`.
     fn getmeta(&self, ifi: usize, ifj: usize, icomp: usize, ipart: usize) -> Meta {
         assert!(ifi != 10, "user defined output fields (group 10) are not implemented");
-        let mut mt = self.meta.get(ifi, ifj)[icomp].clone();
+        // WW3@5123f40d model/src/w3ounfmetamd.F90:3984-4022. The generated
+        // MetOcean table has no entries for these three fork fields.
+        let mut mt = if ifi == 8 && (7..=9).contains(&ifj) && self.m.is_ww3_gpu() {
+            let (name, label, description) = match ifj {
+                7 => ("skw", "skewness", "skewness of P(z,sx,sy=0)"),
+                8 => ("emb", "EM-bias", "EM bias coefficient"),
+                _ => ("emc", "trackerbias", "tracker bias coefficient"),
+            };
+            Meta {
+                fsc: 0.00001, vmin: if ifj == 7 { 0. } else { -1. }, vmax: 1.,
+                units: "1".into(), ename: format!(".{name}"), varnm: name.into(),
+                varnl: label.into(), varns: String::new(), varng: description.into(),
+                varnc: description.into(), ..Default::default()
+            }
+        } else {
+            self.meta.get(ifi, ifj)[icomp].clone()
+        };
+        if self.m.is_ww3_gpu() && (ifi, ifj) == (1, 3) && self.q.vector {
+            let wind = if icomp == 0 { "eastward_wind" } else { "northward_wind" };
+            mt.varnl = wind.into();
+            mt.varns = wind.into();
+            mt.varng = wind.into();
+            mt.units = "m s-1".into();
+        }
         if ifi == 4 {
             let isn = (ipart + 1).min(if self.m.ptmeth <= 3 { 6 } else { 2 });
             let sn = self.snamep[isn - 1].clone();
@@ -473,6 +496,12 @@ impl Ounf {
     fn crnc(&self, name: &str, dimln: &[usize; 7], extradim: usize, dimid: &mut [i32; 8], varid: &mut [i32; 301], epoch: &str) -> i32 {
         let flagll = self.m.flagll;
         let gtype = self.m.gtype;
+        // The grid does not store the full switch list of the reference executable.
+        let switches = if self.m.is_ww3_gpu() {
+            let path = std::env::var_os("CHACEON_WW3_SWITCH")
+                .expect("set CHACEON_WW3_SWITCH to the reference build switch file");
+            std::fs::read_to_string(path).expect("read CHACEON_WW3_SWITCH")
+        } else { SWITCHES.to_owned() };
         let ncid = if self.nctype == 3 { nc::create(name, 0) } else { nc::create(name, nc::NC_NETCDF4) };
         let deflate = |v: i32| {
             if self.nctype == 4 {
@@ -549,9 +578,16 @@ impl Ounf {
             nc::att_int(ncid, varid[20], "valid_max", 32);
         }
 
+        // WW3@5123f40d model/src/ww3_ounf.F90:3791-3804.
+        if self.m.is_ww3_gpu() {
+            let crs = nc::def_var(ncid, "crs", nc::NC_CHAR, &[]);
+            nc::att_text(ncid, crs, "grid_mapping_name", "latitude_longitude");
+            nc::att_float(ncid, crs, "semi_major_axis", 6371000.);
+            nc::att_float(ncid, crs, "inverse_flattening", 0.);
+        }
         // Global attributes (FL_DEFAULT_GBL_META is true).
         nc::att_text(ncid, nc::NC_GLOBAL, "WAVEWATCH_III_version_number", "7.14");
-        nc::att_text(ncid, nc::NC_GLOBAL, "WAVEWATCH_III_switches", SWITCHES);
+        nc::att_text(ncid, nc::NC_GLOBAL, "WAVEWATCH_III_switches", switches.trim());
         // ST4: the namelist parameters that differ from the defaults (REAL comparisons).
         if self.m.zzwnd != 10.0 {
             nc::att_float(ncid, nc::NC_GLOBAL, "SIN4 namelist parameter ZWD", self.m.zzwnd);
@@ -1209,7 +1245,7 @@ impl Ounf {
                 }
                 self.s2(k0(ifj), 0, X::X1, false);
             }
-            (8, 5) => self.s2(k0(5), 0, X::X1, false),
+            (8, 5 | 7..=9) => self.s2(k0(ifj), 0, X::X1, false),
             (9, 1) => {
                 for v in self.rec(9, 1, 0).iter_mut() {
                     if *v != UNDEF {

@@ -300,9 +300,10 @@ pub fn run() -> ! {
     let _ = pnt.read(&m, &mut sink);
     let nopts = pnt.nopts;
     sink.put("  Points in file : \n ------------------------------------\n");
+    let disp = Dispersion::for_grid(m.is_ww3_gpu());
     let mut r = Run {
         m,
-        disp: Dispersion::new(),
+        disp,
         pnt,
         sink,
         m2km,
