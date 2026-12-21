@@ -11,6 +11,7 @@ pub mod fortfmt;
 pub mod grid;
 pub mod gridio;
 pub mod gridpre;
+mod mesh;
 pub mod gridsru;
 pub mod insin3;
 pub mod insin4;

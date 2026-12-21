@@ -89,6 +89,7 @@ impl Rec<'_> {
 /// The grid: every field of `mod_def.ww3` this port reads.
 #[derive(Default)]
 pub struct ModDef {
+    pub(crate) mesh: Option<crate::mesh::Mesh>,
     /// `IDSTR` and `VERGRD`, the 35 and 10 characters of the first record.
     pub idstr: String,
     pub vergrd: String,
