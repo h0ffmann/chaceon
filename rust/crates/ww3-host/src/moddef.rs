@@ -630,7 +630,13 @@ impl ModDef {
             nk: self.nk,
             nth: self.nth,
             nspec: self.nk * self.nth,
-            dikcumul: self.dikcumul,
+            // WW3@c0eacbc4 w3src4md.F90:2218 recomputes this even when INSIN4 wrote zero.
+            dikcumul: if self.is_ww3_gpu() {
+                ww3_kernels::nint(self.ssdsbrf1 / (self.xfr - 1.))
+            } else {
+                self.dikcumul
+            },
+            sxfr: 0.5 * (self.xfr - 1. / self.xfr),
             ssdsbrfdf: self.ssdsbrfdf,
             ssdsiso: self.ssdsiso,
             nkhs: NKHS as i32,
@@ -680,6 +686,7 @@ impl ModDef {
 
     pub fn spr4(&self) -> Spr4Params {
         Spr4Params {
+            cumsigp: self.ssdsc[11],
             ww3_gpu: self.is_ww3_gpu() as u32,
             nk: self.nk,
             nth: self.nth,

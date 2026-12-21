@@ -306,7 +306,7 @@ pub fn run(dir: &str) -> i32 {
     let pnt = Pnt::open(&format!("{dir}/out_pnt.ww3"), &m, &mut sink);
     let mut pr = Prog {
         m: &m,
-        disp: Dispersion::new(),
+        disp: Dispersion::for_grid(m.is_ww3_gpu()),
         pnt,
         sink,
         m2km,

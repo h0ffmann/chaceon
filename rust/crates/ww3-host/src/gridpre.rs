@@ -11,7 +11,7 @@
 
 use crate::gridio::{self, Group, ListFile};
 use crate::gridsru;
-use crate::insin4::{Insin4Input, insin4, tabu_fw, tabu_stress, tabu_tauhf, tabu_tauhf2_for_grid};
+use crate::insin4::{Insin4Input, insin4_for_grid, tabu_fw, tabu_stress, tabu_tauhf, tabu_tauhf2_for_grid};
 use crate::iogr;
 use crate::moddef::{ModDef, NDTAB, NKD, NKHS};
 use std::collections::HashMap;
@@ -1396,7 +1396,7 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         m.tauhft2 = vec![0.; 101 * 201 * 51];
     }
     m.sat_n = 2 * (nth / 2 - 1) + 1;
-    let o = insin4(&Insin4Input {
+    let o = insin4_for_grid(&Insin4Input {
         nk,
         nth,
         nkhs: NKHS as i32,
@@ -1418,7 +1418,7 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         dsip: &m.dsip,
         th: &m.th,
         ecos: &m.ecos,
-    });
+    }, fork);
     reached.push(format!(
         "ST4 shelter {}, SDSBCK>0 {}, SDSCUM!=0 {}, SDSDTH<180 {}",
         m.ttauwshelter > 0.,

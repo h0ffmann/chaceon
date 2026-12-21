@@ -12,7 +12,7 @@ use ww3_kernels::constants::{GRAV, KAPPA, RADE};
 use ww3_kernels::nint;
 use ww3_kernels::real::{Dbl, Real};
 use ww3_kernels::sin4::{IALPHA, ILEVTAIL, ITAUMAX, IUSTAR, JUMAX, SIZEFWTABLE, TAUWMAX};
-use ww3_libm::{expf, logf, powf, sincosf, sqrtf, tanhf};
+use ww3_libm::{expf, logf, powf, sincosf, sqrtf};
 
 const UMAX: Real = 50.;
 const NKHI: i32 = 100;
@@ -351,7 +351,11 @@ pub fn tabu_fw() -> (Real, Vec<Real>) {
 
 /// `WAVNU2`: `(K, CG)`, for positive `w`.
 pub fn wavnu2_cg(w: Real, h: Real, eps: Real, nmax: i32) -> (Real, Real) {
-    let k = wavnu2(w, h, eps, nmax);
+    wavnu2_cg_for_grid(w, h, eps, nmax, false)
+}
+
+pub(crate) fn wavnu2_cg_for_grid(w: Real, h: Real, eps: Real, nmax: i32, fork: bool) -> (Real, Real) {
+    let k = wavnu2_for_grid(w, h, eps, nmax, fork);
     let w0 = w.abs();
     let cg = if 2. * k * h > 25. {
         w0 / k * 0.5
@@ -363,6 +367,10 @@ pub fn wavnu2_cg(w: Real, h: Real, eps: Real, nmax: i32) -> (Real, Real) {
 
 /// `WAVNU2`: `K`, for positive `w`.
 pub fn wavnu2(w: Real, h: Real, eps: Real, nmax: i32) -> Real {
+    wavnu2_for_grid(w, h, eps, nmax, false)
+}
+
+fn wavnu2_for_grid(w: Real, h: Real, eps: Real, nmax: i32, fork: bool) -> Real {
     let w0 = w.abs();
     let mut k = if w0 < sqrtf(GRAV / h) { w0 / sqrtf(GRAV * h) } else { w0 * w0 / GRAV };
     let mut kold: Real = 0.;
@@ -373,11 +381,12 @@ pub fn wavnu2(w: Real, h: Real, eps: Real, nmax: i32) -> Real {
             return k;
         }
         kold = k;
-        let f = GRAV * kold * tanhf(kold * h) - p2(w0);
+        let th = ww3_kernels::fork_math::tanh(kold * h, fork as u32);
+        let f = GRAV * kold * th - p2(w0);
         let fd = if kold * h > 25. {
-            GRAV * tanhf(kold * h)
+            GRAV * th
         } else {
-            GRAV * tanhf(kold * h) + GRAV * kold * h / p2((kold * h).cosh())
+            GRAV * th + GRAV * kold * h / p2((kold * h).cosh())
         };
         k = kold - f / fd;
     }
@@ -424,6 +433,11 @@ pub struct Insin4Output {
 
 /// `INSIN4` past the `TABU_` calls.
 pub fn insin4(p: &Insin4Input) -> Insin4Output {
+    insin4_for_grid(p, false)
+}
+
+pub(crate) fn insin4_for_grid(p: &Insin4Input, fork: bool) -> Insin4Output {
+    let tanhf = |x| ww3_kernels::fork_math::tanh(x, fork as u32);
     let (nk, nth) = (p.nk, p.nth);
     let nspec = (nk * nth) as usize;
     let sn = p.sat_n as usize;
@@ -462,7 +476,7 @@ pub fn insin4(p: &Insin4Input) -> Insin4Output {
             let mut toto = 0;
             let prof = id as Real;
             for ikl in 1..=nk {
-                let k1 = wavnu2(p.sig[ikl as usize], prof, 1.0e-7, 15);
+                let k1 = wavnu2_for_grid(p.sig[ikl as usize], prof, 1.0e-7, 15, fork);
                 let k2 = p2(bsup / binf) * k1;
                 let sigtab = sqrtf(GRAV * k2 * tanhf(k2 * id as Real));
                 let at = ((ikl - 1) + (id - 1) * nk) as usize;
@@ -523,7 +537,7 @@ pub fn insin4(p: &Insin4Input) -> Insin4Output {
 
     let mut cumulw = vec![0.; nspec * nspec];
     let mut dikcumul = 0;
-    if p.ssdsc3 != 0. {
+    if p.ssdsc3 < 0. || (!fork && p.ssdsc3 != 0.) {
         dikcumul = nint(p.ssdsbrf1 / (p.xfr - 1.));
         for ik in 1..=nk {
             let c = GRAV / p.sig[ik as usize];

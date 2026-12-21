@@ -10,10 +10,12 @@
 DIR SPR DP HIG MXE MXES MXH MXHC SDMH SDMHC WBT EF TH1M STH1M MSS MSD WCC WCF WCH WCM FAW FOC TAW CHA FWS TWO BHD
 SXY USS USF FC CFX P2L`. `P2L` is cleared when `mod_def.ww3` gives it no bounds, as `W3FLGRDUPDT` does.
 
+The ww3-gpu version of `tp2.3` also requests `TH2M` and `STH2M` (v, [ww3-gpu comparisons](../../docs/log/2026-12-21-ww3-gpu-matrix.md)).
+
 ## Written, and no case asks for it ⚠
 
 `AST LM TP UST CGE TWA TUS P2S ABR UBR FBB MSC MCD QP DTD`. A field outside `IDS` in `iogo.rs` stops the run
-with its name: partitions, `TH2M`, `WN`, `USP` and the rest.
+with its name: `WN`, `USP` and the rest.
 
 ## What it took
 

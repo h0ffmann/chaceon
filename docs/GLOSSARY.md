@@ -154,3 +154,7 @@
 | RCPPS | x86 instruction that estimates the reciprocal of packed single-precision numbers |
 | CUDA | Compute Unified Device Architecture, the NVIDIA platform used by the Rust device kernels |
 | cubin | CUDA binary containing assembled GPU machine code |
+| `TH2M`, `STH2M` | Mean direction modulo 180 degrees and directional spread from the second trigonometric moment in each frequency band |
+| `W3UINI` | WW3 routine that initializes the action spectrum from wind and grid spacing |
+| `SDSCUM` | ST4 cumulative breaking coefficient. WW3 at `c0eacbc4` uses the directional calculation for negative values and the isotropic calculation for positive values |
+| `CUMSIGP` | ST4 exponent on angular frequency in the long-wave direction calculation |

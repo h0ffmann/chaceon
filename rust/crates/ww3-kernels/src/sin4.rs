@@ -352,6 +352,7 @@ pub fn w3sin4(
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spr4Params {
+    pub cumsigp: Real,
     pub ww3_gpu: u32,
     pub nk: i32,
     pub nth: i32,
@@ -484,12 +485,19 @@ pub fn w3spr4(
     each!(ik, 1, nk, {
         w[ix!(o_eb, ik)] = 0.;
         w[ix!(o_eb2, ik)] = 0.;
+        // WW3@c0eacbc4 w3src4md.F90:296-301 rounds SIGFAC before the directional sum.
+        let sigfac = if p.ww3_gpu != 0 { powf(sg!(ik), p.cumsigp) * dd!(ik) / cg!(ik) } else { 0. };
         each!(ith, 1, nth, {
             let is = ith + (ik - 1) * nth;
             let av = a[ix!(spec_off, is)];
             w[ix!(o_eb, ik)] = w[ix!(o_eb, ik)] + av;
-            elcs = elcs + av * ecos[ix!(0, is)] * dd!(ik) / cg!(ik);
-            elsn = elsn + av * esin[ix!(0, is)] * dd!(ik) / cg!(ik);
+            if p.ww3_gpu != 0 {
+                elcs = elcs + av * ecos[ix!(0, is)] * sigfac;
+                elsn = elsn + av * esin[ix!(0, is)] * sigfac;
+            } else {
+                elcs = elcs + av * ecos[ix!(0, is)] * dd!(ik) / cg!(ik);
+                elsn = elsn + av * esin[ix!(0, is)] * dd!(ik) / cg!(ik);
+            }
             if llws[ix!(spec_off, is)] != 0 {
                 w[ix!(o_eb2, ik)] = w[ix!(o_eb2, ik)] + av;
             }

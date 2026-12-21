@@ -2,7 +2,7 @@
 //! `W3OUTG` and `W3IOGO` (`model/src/w3iogomd.F90`), `out_grd.ww3`, for the fields a case asks for.
 //! `W3OUTG` loops `IK`, `ITH`, `JSEA`; here each sea point has its own pass, which keeps the order of every
 //! per-point sum. A field this file does not hold stops the run in `ids`: `SEA8HS` and the rest of group 4 past `PNR`,
-//! `TH2M`, `WN`, `USP`.
+//! `WN`, `USP`.
 
 #![allow(clippy::approx_constant)]
 
@@ -35,13 +35,13 @@ impl Flags {
 }
 
 /// `W3FLDTOIJ`, for the fields written here.
-const IDS: [(&str, usize, usize); 78] = [
+const IDS: [(&str, usize, usize); 80] = [
     ("SKW", 8, 7), ("EMB", 8, 8), ("EMC", 8, 9),
     ("DPT", 1, 1), ("CUR", 1, 2), ("WND", 1, 3), ("AST", 1, 4), ("WLV", 1, 5),
     ("HS", 2, 1), ("LM", 2, 2), ("T02", 2, 3), ("T0M1", 2, 4), ("T01", 2, 5), ("FP", 2, 6),
     ("DIR", 2, 7), ("SPR", 2, 8), ("DP", 2, 9), ("HIG", 2, 10), ("MXE", 2, 11), ("MXES", 2, 12),
     ("MXH", 2, 13), ("MXHC", 2, 14), ("SDMH", 2, 15), ("SDMHC", 2, 16), ("TP", 2, 18),
-    ("EF", 3, 1), ("TH1M", 3, 2), ("STH1M", 3, 3), ("CHA", 5, 2), ("CGE", 5, 3), ("FAW", 5, 4),
+    ("EF", 3, 1), ("TH1M", 3, 2), ("STH1M", 3, 3), ("TH2M", 3, 4), ("STH2M", 3, 5), ("CHA", 5, 2), ("CGE", 5, 3), ("FAW", 5, 4),
     ("TAW", 5, 5), ("TWA", 5, 6), ("FWS", 5, 11), ("SXY", 6, 1), ("TWO", 6, 2), ("BHD", 6, 3),
     ("FOC", 6, 4), ("TUS", 6, 5), ("USS", 6, 6), ("P2S", 6, 7), ("P2L", 6, 9), ("DTD", 9, 1),
     ("FC", 9, 2), ("CFX", 9, 3), ("UST", 5, 1), ("WCC", 5, 7), ("WCF", 5, 8), ("WCH", 5, 9),
@@ -166,7 +166,7 @@ fn sq(x: Real) -> Real {
 
 /// `W3OUTG` for sea point `isea`.
 #[allow(clippy::too_many_arguments)]
-fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &mut [Real], sth1m: &mut [Real], p2: &mut [Real]) -> Pt {
+fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &mut [Real], sth1m: &mut [Real], th2m: &mut [Real], sth2m: &mut [Real], p2: &mut [Real]) -> Pt {
     let (nth, nk) = (m.nth as usize, m.nk as usize);
     let (nspec, nk2) = (nth * nk, nk + 2);
     let a = &g.va[nspec * isea..nspec * (isea + 1)];
@@ -191,6 +191,7 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
     for ik in 1..=nk {
         (ab, abx, aby, abxx, abyy, abxy) = (0., 0., 0., 0., 0., 0.);
         let (mut abst, mut abx2, mut aby2, mut abyx): (Real, Real, Real, Real) = (0., 0., 0., 0.);
+        let (mut ab2x, mut ab2y) = (0., 0.);
         let factor0 = 0.5f32.max(cg[ik] / sig[ik] * wn[ik]);
         for ith in 0..nth {
             let v = a[ith + (ik - 1) * nth];
@@ -200,6 +201,9 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
             abx2 += v * m.ec2[ith];
             aby2 += v * m.es2[ith];
             abyx += v * m.esc[ith];
+            // WW3@c0eacbc4 w3iogomd.F90:1521-1522,1682-1685
+            ab2x += v * (2. * m.ec2[ith] - 1.);
+            ab2y += v * (2. * m.esc[ith]);
             if ith < nth / 2 {
                 abst += v * a[ith + nth / 2 + (ik - 1) * nth];
             }
@@ -272,7 +276,15 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
         q.ussx = q.ussx + abx * ussco;
         q.ussy = q.ussy + aby * ussco;
         if f.on(3, 2) && in_band(m, 1, ik) {
-            th1m[ik - m.e3df[4] as usize] = (630. - RADE * aby.atan2(abx)) % 360.;
+            th1m[ik - m.e3df[4] as usize] = (630. - RADE * ww3_kernels::fork_math::atan2(aby, abx, m.is_ww3_gpu() as u32)) % 360.;
+        }
+        if f.on(3, 4) && in_band(m, 3, ik) {
+            let dir = ww3_kernels::fork_math::atan2(ab2y, ab2x, m.is_ww3_gpu() as u32);
+            th2m[ik - m.e3df[10] as usize] = (270. - RADE * 0.5 * dir) % 180.;
+        }
+        if f.on(3, 5) && in_band(m, 4, ik) {
+            let m2 = (sq(ab2x) + sq(ab2y)).sqrt() / 1e-20f32.max(ab);
+            sth2m[ik - m.e3df[13] as usize] = (0.5 * (1. - m2)).abs().sqrt() * RADE;
         }
         let m1 = (sq(abx) + sq(aby)).sqrt() / 1e-20f32.max(ab);
         if f.on(3, 3) && in_band(m, 2, ik) {
@@ -606,6 +618,10 @@ impl Grd {
         let (ne, nt1, ns1) = (band(0), band(1), band(2));
         let np2 = (m.p2msf[2] - m.p2msf[1] + 1).max(0) as usize;
         let (mut ef, mut th1m, mut sth1m) = (vec![UNDEF; ne * nsea], vec![UNDEF; nt1 * nsea], vec![UNDEF; ns1 * nsea]);
+        let nt2 = if fl.on(3, 4) { band(3) } else { 0 };
+        let ns2 = if fl.on(3, 5) { band(4) } else { 0 };
+        let mut th2m = vec![UNDEF; nt2 * nsea];
+        let mut sth2m = vec![UNDEF; ns2 * nsea];
         let mut p2 = vec![0.; np2 * nsea];
         let mut pts: Vec<Pt> = Vec::with_capacity(nsea);
         for isea in 1..=nsea {
@@ -623,6 +639,8 @@ impl Grd {
                 &mut ef[ne * i..ne * isea],
                 &mut th1m[nt1 * i..nt1 * isea],
                 &mut sth1m[ns1 * i..ns1 * isea],
+                &mut th2m[nt2 * i..nt2 * isea],
+                &mut sth2m[ns2 * i..ns2 * isea],
                 &mut p2[np2 * i..np2 * isea],
             ));
         }
@@ -666,6 +684,8 @@ impl Grd {
                 if fl.on(3, 3) {
                     n(ns1, &mut sth1m);
                 }
+                n(nt2, &mut th2m);
+                n(ns2, &mut sth2m);
                 if fl.on(6, 9) {
                     n(np2, &mut p2);
                 }
@@ -762,6 +782,8 @@ impl Grd {
                     (3, 1) => w(transpose(&ef, ne, nsea)),
                     (3, 2) => w(transpose(&th1m, nt1, nsea)),
                     (3, 3) => w(transpose(&sth1m, ns1, nsea)),
+                    (3, 4) => w(transpose(&th2m, nt2, nsea)),
+                    (3, 5) => w(transpose(&sth2m, ns2, nsea)),
                     (5, 1) => {
                         let u = |i: usize, f: Real| g.ust[i + 1] * g.asf[i + 1] * f;
                         let ok = |i: usize| g.mapsta[(m.mapsf[i + 2 * nsea] - 1) as usize] == 1;

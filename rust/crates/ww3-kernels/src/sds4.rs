@@ -32,6 +32,7 @@ pub struct Sds4Params {
     pub nth: i32,
     pub nspec: i32,
     pub dikcumul: i32,
+    pub sxfr: Real,
     pub ssdsbrfdf: i32,
     pub ssdsiso: i32,
     pub nkhs: i32,
@@ -257,7 +258,28 @@ pub fn w3sds4(
     }
 
     // 1.b MSS parameters used for Modulation factors for B or lambda
-    if ssdsc!(8) > 0. || ssdsc!(11) > 0. || ssdsc!(18) > 0. {
+    // WW3@c0eacbc4 w3src4md.F90:2228-2254 uses the first directional moments.
+    if p.ww3_gpu != 0 && (ssdsc!(8) > 0. || ssdsc!(11) > 0. || ssdsc!(18) > 0.) {
+        each!(ik, 1, nk, {
+            let mut mssp = 0.;
+            let mut mx = 0.;
+            let mut my = 0.;
+            each!(ith, 1, nth, {
+                let is = ith + (ik - 1) * nth;
+                let slope = powf(kk!(ik), ssdsc!(20)) * a!(is) * dden[ix!(0, ik)] / cg!(ik);
+                mx += slope * ecos[ix!(0, ith)];
+                my += slope * esin[ix!(0, ith)];
+                mssp += slope;
+            });
+            each!(j, ik, nk, {
+                msssum!(j, 1) += mssp;
+                msssum!(j, 3) += mx;
+                msssum!(j, 4) += my;
+            });
+            let dir = crate::fork_math::atan2(msssum!(ik, 4), msssum!(ik, 3), p.ww3_gpu);
+            msssum!(ik, 2) = if dir < 0. { dir + PI } else { dir };
+        });
+    } else if ssdsc!(8) > 0. || ssdsc!(11) > 0. || ssdsc!(18) > 0. {
         each!(i, 0, unk * unth - 1, {
             w[o_msssum2 + i] = 0.;
         });
@@ -324,7 +346,7 @@ pub fn w3sds4(
                 } else {
                     each!(ith, 1, nth, {
                         let is = ith + (ik - 1) * nth;
-                        let facstrainb = if ssdsc!(8) > 0. || ssdsc!(11) > 0. {
+                        let facstrainb = if p.ww3_gpu == 0 && (ssdsc!(8) > 0. || ssdsc!(11) > 0.) {
                             let d = 1 + (ith - n!(o_imssmax, ikc)).abs();
                             let mssth = (msssum!(ikc, 1) - msssum!(ikc, 2)) * ec2[ix!(0, d)]
                                 + msssum!(ikc, 2) * es2[ix!(0, d)] * kloc;
@@ -340,7 +362,7 @@ pub fn w3sds4(
                         });
                         v!(o_bth, is) = dot * facsat * facstrainb;
                     });
-                    if p.ssdsiso != 1 {
+                    if p.ww3_gpu != 0 || p.ssdsiso != 1 {
                         let mut mx = v!(o_bth, is0 + 1);
                         each!(i, is0 + 2, is0 + nth, {
                             if v!(o_bth, i) > mx {
@@ -353,7 +375,7 @@ pub fn w3sds4(
             });
 
             // Optional smoothing of B and B0 over frequencies
-            if ssdsbrfdf > 0 && ssdsbrfdf < nk / 2 {
+            if p.ww3_gpu == 0 && ssdsbrfdf > 0 && ssdsbrfdf < nk / 2 {
                 each!(i, 1, nk, {
                     v!(o_bth0s, i) = v!(o_bth0, i);
                     n!(o_nsmooth, i) = 1;
@@ -558,12 +580,16 @@ pub fn w3sds4(
             each!(i, 1, nspec, {
                 v!(o_pb, i) = (1. - ssdsc!(1)) * v!(o_pb2, i) * a!(i) + ssdsc!(1) * v!(o_pb, i);
                 brl!(i) = v!(o_pb, i) / TWO_PI2;
+                // WW3@c0eacbc4 w3src4md.F90:2477 converts the diagonal to the source.
+                if p.ww3_gpu != 0 { srhs!(i) = ddiag!(i) * a!(i); }
             });
         }
         3 => {
             // 2c Romero (GRL 2019)
             let t = 28. / ssdsc!(16);
-            let ko = (GRAV / (1.0e-6 + ustar * ustar)) / (t * t);
+            // WW3@c0eacbc4 w3src4md.F90:2485-2501
+            let wind2 = if p.ww3_gpu != 0 { ustar * ustar } else { 1.0e-6 + ustar * ustar };
+            let ko = (GRAV / wind2) / (t * t);
             let (sin_d, cos_d) = sincosf(dlwmean);
             each!(ik, 1, nk, {
                 let is0 = (ik - 1) * nth;
@@ -573,7 +599,7 @@ pub fn w3sds4(
                     v!(o_bth, ith) = (a!(is0 + ith) * sig!(ik) * k3).max(0.00000000000001);
                 });
 
-                if ssdsc!(8) > 0. {
+                if p.ww3_gpu == 0 && ssdsc!(8) > 0. {
                     each!(ith, 1, nth, {
                         let d = 1 + (ith - n!(o_imssmax, ik)).abs();
                         let mssth = (msssum!(ik, 1) - msssum!(ik, 2)) * ec2[ix!(0, d)]
@@ -591,12 +617,17 @@ pub fn w3sds4(
                 v!(o_bth0, ik) = bth0;
                 if ssdsc!(18) > 0. {
                     each!(ith, 1, nth, {
-                        let facstrainl = if ssdsc!(11) > 0. {
+                        let facstrainl = if p.ww3_gpu == 0 && ssdsc!(11) > 0. {
                             let d = 1 + (ith - n!(o_imssmax, ik)).abs();
                             let mssth = (msssum!(ik, 1) - msssum!(ik, 2)) * ec2[ix!(0, d)]
                                 + msssum!(ik, 2) * es2[ix!(0, d)] * kloc;
                             1. + ssdsc!(18) * sqrtf(mssth) + ssdsc!(11) * sqrtf(msssum2!(ik, ith) * kloc)
                         } else {
+                            let (sin_d, cos_d) = if p.ww3_gpu != 0 && ssdsc!(11) > 0. {
+                                sincosf(msssum!(ik, 2))
+                            } else {
+                                (sin_d, cos_d)
+                            };
                             let e = ecos[ix!(0, ith)] * cos_d + esin[ix!(0, ith)] * sin_d;
                             1. + ssdsc!(18) * (powf(msssum!(ik, 1) * kloc, ssdsc!(14)) * (e * e))
                         };
@@ -640,10 +671,27 @@ pub fn w3sds4(
         each!(ik, ik1, nk, {
             let facturb2 = -2. * sig!(ik) * kk!(ik) * facturb;
             let dvisc = -4. * ssdsc!(21) * kk!(ik) * kk!(ik);
+            // WW3@c0eacbc4 w3src4md.F90:2539-2559. DSIP uses the same
+            // SIG and SXFR as w3gridmd.F90:1320, including the two end bands.
+            let isotropic = p.ww3_gpu != 0 && ssdsc!(3) > 0.;
+            let mut renewal = 0.;
+            if isotropic && ik > p.dikcumul {
+                let c = sig!(ik) / kk!(ik);
+                each!(ik2, ik1, ik - p.dikcumul, {
+                    let c2 = sig!(ik2) / kk!(ik2);
+                    let dsip = sig!(ik2) * p.sxfr;
+                    let weight = (c2 - c).abs() * dsip / (0.5 * c2) * dth;
+                    let mut sum = 0.;
+                    each!(i, (ik2 - 1) * nth + 1, ik2 * nth, {
+                        sum += brl!(i);
+                    });
+                    renewal -= weight * sum;
+                });
+            }
             each!(ith, 1, nth, {
                 let is = ith + (ik - 1) * nth;
-                let mut renewalfreq = 0.;
-                if ssdsc!(3) != 0. && ik > p.dikcumul {
+                let mut renewalfreq = renewal;
+                if !isotropic && ssdsc!(3) != 0. && ik > p.dikcumul {
                     each!(ik2, ik1, ik - p.dikcumul, {
                         if v!(o_bth0, ik2) > ssdsbr {
                             let is2 = (ik2 - 1) * nth;

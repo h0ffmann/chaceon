@@ -28,7 +28,7 @@ use ww3_kernels::pro3::{
 use ww3_kernels::real::Real;
 use ww3_kernels::sin4::{Sin4Out, Spr4Out};
 use ww3_kernels::srce::{SRCE_DIRECT, SrceOut, SrceParams, SrcePoint, SrceTables, SrceWork, w3srce, work_lens, work_small};
-use ww3_libm::{atan2f, atanf, sincosf, sqrtf};
+use ww3_libm::{atanf, sincosf, sqrtf};
 
 pub mod par;
 
@@ -587,6 +587,7 @@ struct Polar {
 
 /// The `FLFRST` branch of `W3UWND` and `W3UCUR`.
 fn polar(m: &ModDef, f: &Forcing) -> Polar {
+    let atan2f = |y, x| ww3_kernels::fork_math::atan2(y, x, m.is_ww3_gpu() as u32);
     let nsea = m.nsea as usize;
     let z = || vec![0.; nsea + 1];
     let mut p = Polar { a0: z(), ai: z(), d0: z(), di: z(), s0: z(), si: z() };
@@ -810,6 +811,27 @@ fn mapstx_fill(m: &ModDef, mapsta: &[i32], x: &mut [i32]) {
     }
 }
 
+// One lane of glibc 2.44 _ZGVbN4v_cosf, as in ww3-gpu
+// kokkos/tools/libm_bits/glibc_mathf.hpp:503-510,534-547.
+fn wind_cos(x: Real) -> Real {
+    if !(x.abs() <= 10000.) {
+        return sincosf(x).1;
+    }
+    let f = f32::from_bits;
+    let shifted = (f(0x3fc90fdb) + x) * f(0x3ea2f983) + f(0x4b400000);
+    let y = (shifted - f(0x4b400000)) - 0.5;
+    let mut r = x - y * f(0x40490000);
+    r -= y * f(0x3a7da000);
+    r -= y * f(0x34222000);
+    r -= y * f(0x2cb4611a);
+    let r2 = r * r;
+    let rs = f(r.to_bits() ^ (shifted.to_bits() << 31));
+    let mut p = f(0x362edef8) * r2 + f(0xb94fb7ff);
+    p = p * r2 + f(0x3c08876a);
+    p = p * r2 + f(0xbe2aaaa6);
+    rs + (r2 * p) * rs
+}
+
 /// `W3UINI`: a fetch-limited JONSWAP with `COS**2` spreading, at every sea point.
 fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
     let (nsea, nk, nth) = (m.nsea as usize, m.nk as usize, m.nth as usize);
@@ -839,11 +861,18 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
             let bb = (-50f32).max(-1.25 * (q2 * q2));
             let r = (fr - fp) / (0.07 * fp);
             let cc = (-50f32).max(-0.5 * (r * r));
-            a[ik - 1] = aa * (bb + cc.exp() * yln).exp();
+            // WW3@c0eacbc4 w3updtmd.F90:1225-1253 groups EXP by sea point and COS by direction.
+            let exp = |x: Real| if m.is_ww3_gpu() {
+                ww3_kernels::mvec::exp(x, isea as i32, nsea as i32, 1)
+            } else {
+                x.exp()
+            };
+            a[ik - 1] = aa * exp(bb + exp(cc) * yln);
         }
         let mut d1int: Real = 0.;
         for ith in 0..nth {
-            let v = (0f32).max((m.th[ith] - u10d[isea]).cos());
+            let angle = m.th[ith] - u10d[isea];
+            let v = (0f32).max(if m.is_ww3_gpu() && ith < nth / 4 * 4 { wind_cos(angle) } else { angle.cos() });
             d1[ith] = v * v;
             d1int += d1[ith];
         }
@@ -1015,7 +1044,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
             s.va[nspec * isea..nspec * (isea + 1)].fill(0.);
         }
     }
-    let disp = Dispersion::new();
+    let disp = Dispersion::for_grid(m.is_ww3_gpu());
     let (mut wn, mut cg) = (vec![0.; nk2 * (nsea + 1)], vec![0.; nk2 * (nsea + 1)]);
     for is in 0..=nsea {
         let depth = if is > 0 { m.dmin.max(dw[is]) } else { m.dmin };
