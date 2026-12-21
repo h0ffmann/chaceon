@@ -31,6 +31,7 @@ use ww3_kernels::srce::{SRCE_DIRECT, SrceOut, SrceParams, SrcePoint, SrceTables,
 use ww3_libm::{atanf, sincosf, sqrtf};
 
 pub mod par;
+mod implicit;
 
 const UNDEF: Real = -999.9;
 const U10MIN: Real = 1.;
@@ -1005,6 +1006,10 @@ fn gather_out(
 }
 
 fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Device>, comm: &Par) {
+    if m.gtype == 3 {
+        assert!(device.is_none() && comm.size() == 1, "PDLIB currently requires one CPU rank");
+        return implicit::run(m, r, dir);
+    }
     assert!(!m.fldry, "FLDRY is not implemented");
     let mut nbc = NestIn::new(dir, m.flbpi);
     // W3IOBC clears FLBPI when there is no nest file, so such a run is a device's too.
@@ -1195,24 +1200,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     let mut track = Track::new(dir, r.track_formatted, root);
     let mut grd = (flout[0] && root).then(|| Grd::new(&format!("{dir}/out_grd.ww3"), m, flags.clone()));
     let mut pnt = (flout[1] && !pts.is_empty() && root).then(|| {
-        let mut f = Out::new(&format!("{dir}/out_pnt.ww3"));
-        let mut h = Vec::new();
-        text(&mut h, "WAVEWATCH III POINT OUTPUT FILE", 31);
-        text(&mut h, "2021-04-06", 10);
-        for v in [m.nk, m.nth, pts.len() as i32] {
-            h.extend_from_slice(&v.to_be_bytes());
-        }
-        f.record(&h);
-        let mut h = Vec::new();
-        for q in &pts {
-            be_f(&mut h, q.x);
-            be_f(&mut h, q.y);
-        }
-        for q in &pts {
-            text(&mut h, &q.name, 40);
-        }
-        f.record(&h);
-        f
+        point_file(dir, m, &pts)
     });
 
     let mut time0 = r.time0;
@@ -2166,4 +2154,25 @@ fn write_points(
         }
         pnt.record(&b);
     }
+}
+
+fn point_file(dir: &str, m: &ModDef, pts: &[Point]) -> Out {
+    let mut f = Out::new(&format!("{dir}/out_pnt.ww3"));
+    let mut h = Vec::new();
+    text(&mut h, "WAVEWATCH III POINT OUTPUT FILE", 31);
+    text(&mut h, "2021-04-06", 10);
+    for v in [m.nk, m.nth, pts.len() as i32] {
+        h.extend_from_slice(&v.to_be_bytes());
+    }
+    f.record(&h);
+    let mut h = Vec::new();
+    for q in pts {
+        be_f(&mut h, q.x);
+        be_f(&mut h, q.y);
+    }
+    for q in pts {
+        text(&mut h, &q.name, 40);
+    }
+    f.record(&h);
+    f
 }

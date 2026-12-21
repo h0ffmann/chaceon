@@ -330,11 +330,11 @@ impl ModDef {
         Self::read_grid(path, false)
     }
 
-    pub(crate) fn read_start(path: &str) -> Self {
+    pub(crate) fn read_model(path: &str) -> Self {
         Self::read_grid(path, true)
     }
 
-    fn read_grid(path: &str, start: bool) -> Self {
+    fn read_grid(path: &str, allow_mesh: bool) -> Self {
         let mut r = Records::open(path);
         let mut m = ModDef::default();
 
@@ -380,16 +380,38 @@ impl ModDef {
                 }
             }
         } else if gtype == 3 {
-            // W3IOGR, UNGTYPE. W3STRT needs the coordinates, not the solver or connectivity.
-            assert!(start && m.is_ww3_gpu(), "unstructured grids require the PDLIB ww3_strt path");
+            // W3IOGR, UNGTYPE. Preserve double precision coordinates for IS_IN_UNGRID.
+            assert!(allow_mesh && m.is_ww3_gpu(), "unstructured grids require the PDLIB model reader");
             assert_eq!(ny, 1);
             assert_eq!(c.len(), 136, "unexpected PDLIB solver record");
+            let mut mesh = crate::mesh::Mesh::default();
+            mesh.solver = c.b.to_vec();
+            c.skip(60);
+            let nt = c.i() as usize;
+            assert_eq!(c.i() as usize, 3*nt);
+            mesh.max_conn = c.i();
+            assert_eq!(c.i(), 0, "unexpected global PDLIB connectivity");
             c = r.next();
             (m.x0, m.y0, m.sx, m.sy) = (c.f(), c.f(), c.f(), c.f());
             let _dxymax = c.f();
-            m.xgrd = (0..nx).map(|_| c.d() as f32).collect();
-            m.ygrd = (0..nx).map(|_| c.d() as f32).collect();
-            c.skip(c.len() - c.p);
+            mesh.xy = (0..nx).map(|_| [c.d(), 0.]).collect();
+            for xy in &mut mesh.xy { xy[1] = c.d(); }
+            m.xgrd = mesh.xy.iter().map(|p| p[0] as f32).collect();
+            m.ygrd = mesh.xy.iter().map(|p| p[1] as f32).collect();
+            mesh.triangles = (0..nt).map(|_| std::array::from_fn(|_| c.i() as usize - 1)).collect();
+            // The implicit solver reconstructs local geometry in single precision.
+            // Skip global TRIA, LEN, IEN, ANGLE0, ANGLE, SI and extrema,
+            // then INDEX_CELL, CCON, COUNTCON, IE_CELL and POS_CELL.
+            c.skip(104 * nt + 8 * nx + 12 + 4 * (3 * nx + 1 + 6 * nt));
+            mesh.status = (0..nx).map(|_| {
+                let s = i16::from_be_bytes(c.b[c.p..c.p+2].try_into().unwrap());
+                c.skip(2);
+                s
+            }).collect();
+            c.skip(2*nx);
+            mesh.directions = c.b[c.p..c.p+nx*nth].to_vec();
+            c.skip(nx*nth + 4*(nx+1+9*nt));
+            m.mesh = Some(mesh);
         } else {
             m.xgrd = c.fs(ny * nx);
             m.ygrd = c.fs(ny * nx);

@@ -130,7 +130,7 @@ perl substitution on `strt.rs` a fault, 2026-11-01). Every fault was caught but 
 - (v) For the PDLIB switch at WW3@c0eacbc4, the LIMON case
   (`ww3_tp2.6`, `ww3_grid_pdlib.nml`) matched the cold restart with WW3's
   grid as input. With the reference run in `$ref`, reproduce from the repository root.
-  This checks initialization only. The other readers still reject unstructured grids.
+  This checks initialization only. The [PDLIB report](PDLIB.md) covers the subsequent implicit solve.
 
   ```sh
   d=$(mktemp -d)

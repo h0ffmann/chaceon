@@ -147,7 +147,7 @@ fn ej5p(f: Real, alfa: Real, fp: Real, yln: Real, siga: Real, sigb: Real) -> Rea
 
 /// Reads `mod_def.ww3` and `ww3_strt.inp` from `dir` and writes `restart.ww3` there.
 pub fn run(dir: &str) {
-    let m = ModDef::read_start(&format!("{dir}/mod_def.ww3"));
+    let m = ModDef::read_model(&format!("{dir}/mod_def.ww3"));
     let mut inp = Inp::open(&format!("{dir}/ww3_strt.inp"));
     let (nk, nth, nsea) = (m.nk as usize, m.nth as usize, m.nsea as usize);
     let ny = m.ny as usize;

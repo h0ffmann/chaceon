@@ -32,7 +32,7 @@ fn quoted(s: &str) -> Vec<String> {
 
 /// `ww3_shel.nml` and what it names.
 pub fn read_case(dir: &str) -> (ModDef, Run) {
-    let m = ModDef::read(&format!("{dir}/mod_def.ww3"));
+    let m = ModDef::read_model(&format!("{dir}/mod_def.ww3"));
     let p = pairs(&std::fs::read_to_string(format!("{dir}/ww3_shel.nml")).unwrap());
     let get = |k: &str| p.iter().find(|(a, _)| a == k).map(|(_, b)| b.clone());
     let date = |k: &str, dflt: &str| time(&quoted(&get(k).unwrap_or(format!("'{dflt}'")))[0]);

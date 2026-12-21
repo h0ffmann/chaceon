@@ -158,7 +158,7 @@ mesh record. PDLIB bypasses AREA_SI (`w3triamd.F90:359-365,1391-1405`).
 WW3 wrote different bytes in those arrays on repeated runs. Rust
 initializes the unused slots to zero. With Rust's grid and restart,
 the **Fortran** solver reproduced both WW3 output files byte for byte.
-This leaves Rust propagation unverified.
+See [the implicit solver report](PDLIB.md) for the subsequent Rust propagation comparison.
 
 Use the ww3-gpu checkout in `$WW3_GPU`, its pinned fork in `$WW3`
 and the PDLIB binary directory in `$bin`. Run from the Chaceon root.

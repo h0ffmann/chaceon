@@ -25,6 +25,7 @@ pub mod moddef;
 pub mod ncread;
 pub mod nml;
 pub mod prep;
+pub mod pdlib;
 pub mod prnc;
 pub mod outf;
 pub mod outp;

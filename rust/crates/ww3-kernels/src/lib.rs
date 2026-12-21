@@ -12,6 +12,7 @@ pub mod constants;
 pub mod flx1;
 pub mod flx2;
 pub mod pro3;
+pub mod pdlib;
 pub mod sbt4;
 pub mod real;
 pub mod sds3;

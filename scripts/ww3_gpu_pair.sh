@@ -24,7 +24,7 @@ cases=(default_{2500,20,8,6} calm_2500 light_2500 storm_{6,2500} strain_20 isotr
         circle_2500 t700_{2500,8} romero2_20 filipot_{2500,20} noshelter_2500
         flatswell_2500 sharp_2500 tp1.{1..10} tp2.{1..4} tp2.4_curv tp2.15 leg1 leg2)
 if (($# == 0)); then set -- "${cases[@]}"; fi
-cases+=(ice1_20 ice1dated_20 ice1zero_20 ice1storm_20 iceweak_20)
+cases+=(tp2.6_pdlib ice1_20 ice1dated_20 ice1zero_20 ice1storm_20 iceweak_20)
 for tag in "$@"; do
     if [[ " ${cases[*]} " != *" $tag "* || $tag == *" "* ]]; then
         echo "Unknown case $tag" >&2
@@ -34,6 +34,7 @@ for tag in "$@"; do
     suffix=''
     case "$tag" in
         leg1|leg2) case_name=ww3_tp2.15 ;;
+        tp2.6_pdlib) case_name=ww3_tp2.6; suffix=_pdlib ;;
         tp2.4_curv) case_name=ww3_tp2.4; suffix=_curv ;;
         tp[12].[0-9]|tp1.10|tp2.15) case_name=ww3_$tag ;;
         *_*)
