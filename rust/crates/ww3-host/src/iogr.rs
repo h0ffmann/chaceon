@@ -170,6 +170,19 @@ pub fn write(m: &ModDef, path: &str) {
         o.f(rwindc);
         o.end();
     }
+    if let Some(pars) = m.ref1 {
+        o.is(&[0; 4]);
+        o.fs(&pars);
+        for _ in 0..=m.nsea { o.fs(&[0., 0., pars[6], 0.]); }
+        for _ in 0..=m.nsea { o.is(&[0; 6]); }
+        o.end();
+    }
+    if let Some(bounds) = m.ic4 {
+        o.i(1);
+        o.fs(&[0.; 16 + 16 + 5]);
+        o.fs(&bounds);
+        o.end();
+    }
     o.fs(&[m.slnc1, m.fspm, m.fshf]);
     o.end();
 
@@ -230,6 +243,10 @@ pub fn write(m: &ModDef, path: &str) {
     o.l(m.fdonly);
     o.end();
 
+    if let Some(pars) = m.is1 {
+        o.fs(&pars);
+        o.end();
+    }
     o.fs(&[m.wdcg, m.wdth]);
     o.end();
 

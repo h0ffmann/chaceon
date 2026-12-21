@@ -189,6 +189,9 @@ pub struct ModDef {
     pub btbeta: f32,
     /// WW3@5123f40d model/src/w3iogrmd.F90:923. Absent at MetOcean 92e2cf66.
     pub ic_numerics: Option<bool>,
+    pub is1: Option<[f32; 2]>,
+    pub ic4: Option<[f32; 2]>,
+    pub ref1: Option<[f32; 10]>,
     pub rwindc: Option<f32>,
     /// WW3@5123f40d model/src/w3iogrmd.F90:1540-1581, :1649-1651.
     pub sintailpar: Vec<f32>,
@@ -502,6 +505,21 @@ impl ModDef {
             m.rwindc = Some(c.f());
             c = r.next();
         }
+        if c.len() == (14 + 10 * (m.nsea as usize + 1)) * 4 {
+            assert!(c.is(4).iter().all(|&x| x == 0), "active reflection is unsupported");
+            m.ref1 = Some(c.fs(10).try_into().unwrap());
+            c.fs(4 * (m.nsea as usize + 1));
+            c.is(6 * (m.nsea as usize + 1));
+            c.done("REF1");
+            c = r.next();
+        }
+        if m.fnames[10] == "Ice sink term (empirical)" {
+            assert_eq!(c.i(), 1, "only IC4 method 1 is implemented");
+            c.fs(16 + 16 + 5);
+            m.ic4 = Some([c.f(), c.f()]);
+            c.done("IC4");
+            c = r.next();
+        }
         (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
         c.done("SLNC1");
 
@@ -621,6 +639,11 @@ impl ModDef {
         m.fdonly = c.i() != 0;
         c.done("SDBC1");
         let mut c = r.next();
+        if m.fnames[10] == "Ice sink term (uniform k_i)" {
+            m.is1 = Some([c.f(), c.f()]);
+            c.done("SIS1");
+            c = r.next();
+        }
         (m.wdcg, m.wdth) = (c.f(), c.f());
         c.done("WDCG");
         m

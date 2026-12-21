@@ -18,8 +18,10 @@ inputs=$(echo "$spec" | awk -F, '{
     k += 2
   }
 }')
-printf '%s\n' "$inputs" > /tmp/ice1_inputs.txt
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n' "$inputs" > "$tmp"
 sed -i \
   -e "s/INPUT%FORCING%WINDS         = 'H'/&\n  INPUT%FORCING%ICE_CONC      = 'H'\n  INPUT%FORCING%ICE_PARAM1    = 'H'/" \
   -e "s/HOMOG_COUNT%N_WND                =  5/&\n  HOMOG_COUNT%N_ICE                =  $n\n  HOMOG_COUNT%N_IC1                =  $n/" \
-  -e "/HOMOG_INPUT(6)%VALUE3/r /tmp/ice1_inputs.txt" "$nml"
+  -e "/HOMOG_INPUT(6)%VALUE3/r $tmp" "$nml"

@@ -38,7 +38,7 @@ pub fn read_case(dir: &str) -> (ModDef, Run) {
     let date = |k: &str, dflt: &str| time(&quoted(&get(k).unwrap_or(format!("'{dflt}'")))[0]);
     for (k, v) in &p {
         let on = !v.contains("'F'");
-        let known = ["WINDS", "CURRENTS", "WATER_LEVELS", "ICE_CONC"].map(|n| format!("INPUT%FORCING%{n}")).contains(k);
+        let known = ["WINDS", "CURRENTS", "WATER_LEVELS", "ICE_CONC", "ICE_PARAM1", "ICE_PARAM2"].map(|n| format!("INPUT%FORCING%{n}")).contains(k);
         assert!(!k.starts_with("INPUT%") || known || !on, "{k} is not implemented");
     }
     let mode = |k: &str| get(k).map_or("F".to_string(), |s| s.trim_matches('\'').to_string());
@@ -53,8 +53,11 @@ pub fn read_case(dir: &str) -> (ModDef, Run) {
     let n: usize = get("HOMOG_COUNT%N_CUR").map_or(0, |s| s.parse().unwrap())
         + get("HOMOG_COUNT%N_WND").map_or(0, |s| s.parse().unwrap())
         + get("HOMOG_COUNT%N_LEV").map_or(0, |s| s.parse().unwrap())
+        + get("HOMOG_COUNT%N_IC1").map_or(0, |s| s.parse().unwrap())
+        + get("HOMOG_COUNT%N_IC2").map_or(0, |s| s.parse().unwrap())
         + get("HOMOG_COUNT%N_ICE").map_or(0, |s| s.parse().unwrap());
     let (mut winds, mut currents, mut levels, mut ices) = (VecDeque::new(), VecDeque::new(), VecDeque::new(), VecDeque::new());
+    let (mut ic1, mut ic2) = (VecDeque::new(), VecDeque::new());
     for i in 1..=n {
         let k = |f: &str| format!("HOMOG_INPUT({i})%{f}");
         let name = get(&k("NAME")).unwrap_or_default();
@@ -66,6 +69,10 @@ pub fn read_case(dir: &str) -> (ModDef, Run) {
             currents.push_back(e);
         } else if name.contains("LEV") {
             levels.push_back((e.0, e.1));
+        } else if name.contains("IC1") {
+            ic1.push_back((e.0, e.1));
+        } else if name.contains("IC2") {
+            ic2.push_back((e.0, e.1));
         } else if name.contains("ICE") {
             ices.push_back((e.0, e.1));
         } else {
@@ -113,6 +120,8 @@ pub fn read_case(dir: &str) -> (ModDef, Run) {
         wind: forcing("INPUT%FORCING%WINDS", "wind.ww3", winds),
         current: forcing("INPUT%FORCING%CURRENTS", "current.ww3", currents),
         level: scalar("INPUT%FORCING%WATER_LEVELS", "level.ww3", levels, true),
+        ice_params: [scalar("INPUT%FORCING%ICE_PARAM1", "ice1.ww3", ic1, true),
+                     scalar("INPUT%FORCING%ICE_PARAM2", "ice2.ww3", ic2, true)],
         ice: scalar("INPUT%FORCING%ICE_CONC", "ice.ww3", ices, false),
         points,
         flogrd: (fields.contains("WCC"), fields.contains("WCF")),

@@ -150,22 +150,37 @@ pub fn run(dir: &str) {
 }
 
 pub fn run_for_grid(dir: &str, fork: bool) {
-    write_grid(dir, fork, false, false);
+    write_grid(dir, fork, Switches::default());
+}
+
+#[derive(Default)]
+struct Switches {
+    bt4: bool,
+    tr1: bool,
+    ic1: bool,
+    ic4: bool,
+    ref1: bool,
 }
 
 pub fn run_switch(dir: &str, switches: &str) {
     let keys: Vec<_> = switches.split_whitespace().collect();
     let has = |k| keys.contains(&k);
-    for key in ["PR3", "UQ", "FLX0", "LN1", "ST4", "STAB0", "NL1", "DB1", "BS0", "IC0", "IS0", "REF0"] {
+    for key in ["PR3", "UQ", "FLX0", "LN1", "ST4", "STAB0", "NL1", "DB1", "BS0"] {
         if !has(key) { refuse(&format!("switch file without {key}")); }
     }
-    if has("BT1") == has("BT4") { refuse("expected one of BT1 and BT4"); }
-    write_grid(dir, true, has("BT4"), has("TR1"));
+    for choices in [&["BT1", "BT4"][..], &["TR0", "TR1"], &["IC0", "IC1", "IC4"], &["IS0", "IS1"], &["REF0", "REF1"]] {
+        if choices.iter().filter(|k| has(**k)).count() != 1 {
+            refuse(&format!("expected one of {choices:?}"));
+        }
+    }
+    if has("IC1") != has("IS1") { refuse("IC1 and IS1 must be paired"); }
+    write_grid(dir, true, Switches {
+        bt4: has("BT4"), tr1: has("TR1"), ic1: has("IC1"), ic4: has("IC4"), ref1: has("REF1"),
+    });
 }
 
-fn write_grid(dir: &str, fork: bool, bt4: bool, tr1: bool) {
-    let (mut m, reached) = build_for_grid(dir, fork, bt4);
-    if tr1 { m.fnames[5] = "------------------------------".into(); }
+fn write_grid(dir: &str, fork: bool, switches: Switches) {
+    let (m, reached) = build_for_grid(dir, fork, switches);
     let path = format!("{dir}/mod_def.ww3");
     iogr::write(&m, &path);
     let sea = m.nsea;
@@ -185,10 +200,11 @@ fn write_grid(dir: &str, fork: bool, bt4: bool, tr1: bool) {
 /// `ww3_grid.nml` and what it names, as `W3GRID` turns them into the model definition.
 /// The second value lists the branches this run took, for the port report.
 pub fn build(dir: &str) -> (ModDef, Vec<String>) {
-    build_for_grid(dir, false, false)
+    build_for_grid(dir, false, Switches::default())
 }
 
-fn build_for_grid(dir: &str, fork: bool, bt4: bool) -> (ModDef, Vec<String>) {
+fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<String>) {
+    let bt4 = switches.bt4;
     let mut reached: Vec<String> = Vec::new();
     let nml_path = format!("{dir}/ww3_grid.nml");
     if !std::path::Path::new(&nml_path).exists() {
@@ -359,6 +375,32 @@ fn build_for_grid(dir: &str, fork: bool, bt4: bool) -> (ModDef, Vec<String>) {
         }
     };
     let r = |k: &'static str, x: Real| (k, Val::R(x));
+
+    if switches.tr1 { m.fnames[5] = "------------------------------".into(); }
+    // WW3@c0eacbc4 w3gridmd.F90:2834-2840,2877-2893,2941-2947.
+    if switches.ic1 {
+        m.fnames[10] = "Ice sink term (uniform k_i)".into();
+        let mut v = Vars::new(vec![r("ISC1", 1.), r("ISC2", 0.)]);
+        readnl("SIS1", &mut v);
+        m.is1 = Some([v.r("ISC1"), v.r("ISC2")]);
+    }
+    if switches.ic4 {
+        m.fnames[10] = "Ice sink term (empirical)".into();
+        let mut v = Vars::new(vec![("IC4METHOD", Val::I(1)), r("IC4FMIN", 0.), r("IC4KIBK", 0.)]);
+        readnl("SIC4", &mut v);
+        if v.i("IC4METHOD") != 1 { refuse("IC4 methods other than 1"); }
+        m.ic4 = Some([v.r("IC4FMIN"), v.r("IC4KIBK")]);
+    }
+    if switches.ref1 {
+        let mut v = Vars::new(vec![r("REFCOAST", 0.), r("REFSUBGRID", 0.), r("REFUNSTSOURCE", 0.),
+            r("REFICEBERG", 0.), r("REFFREQ", 0.), r("REFSLOPE", 0.22),
+            r("REFCOSP_STRAIGHT", 4.), r("REFRMAX", 1.), r("REFFREQPOW", 2.)]);
+        readnl("REF1", &mut v);
+        let pars = [v.r("REFCOAST"), v.r("REFSUBGRID"), v.r("REFUNSTSOURCE"), v.r("REFICEBERG"),
+            0., v.r("REFFREQ"), v.r("REFSLOPE"), v.r("REFCOSP_STRAIGHT"), v.r("REFRMAX"), v.r("REFFREQPOW")];
+        if pars[..4].iter().any(|&x| x != 0.) { refuse("active reflection"); }
+        m.ref1 = Some(pars);
+    }
 
     // SLN1
     let mut v = Vars::new(vec![r("CLIN", 80.), r("RFPM", 1.), r("RFHF", 0.5)]);

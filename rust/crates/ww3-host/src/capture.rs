@@ -427,6 +427,7 @@ impl SrceCapture {
             let f = r.reals(if srcb { 11 } else { 9 });
             let bedform_in = if srcb { r.reals(3) } else { vec![0.; 3] };
             let point = SrcePoint {
+                ice_coef: [0.; 2],
                 srce_call: i[0],
                 it: i[1],
                 d_inp: f[0],

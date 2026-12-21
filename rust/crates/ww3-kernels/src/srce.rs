@@ -31,6 +31,8 @@ pub const SRCE_BT4: i32 = 4;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SrceParams {
     pub tr1: u32,
+    pub ice_model: u32,
+    pub ic4_bounds: [Real; 2],
     pub nk: i32,
     pub nth: i32,
     pub nspec: i32,
@@ -109,6 +111,7 @@ pub struct SrcePoint {
     pub ustar: Real,
     pub ustdir: Real,
     pub ice: Real,
+    pub ice_coef: [Real; 2],
     pub dtg: Real,
     pub dair: Real,
     pub coef: Real,
@@ -732,18 +735,29 @@ pub fn w3srce(
     let phiaw_out = DWAT * GRAV * phiaw / dtg;
     let phibbl_out = DWAT * GRAV * phibbl / dtg;
 
-    // With IC0 the attenuation is 1: SPEC keeps its value and only the signs of zero remain.
+    // W3SRCE:2170-2212. IS1 returns VSIR only, leaving VDIR zero.
     if ice_on && pt.ice > 0. {
         each!(ik, 1, nk, {
+            // W3SIC1:324-329 and W3SIC4:541-544,752-756 (method 1).
+            let ki = if p.ice_model == 4 {
+                if sg!(ik) / TPI < p.ic4_bounds[0] {
+                    p.ic4_bounds[1]
+                } else {
+                    0.5 * expf(-pt.ice_coef[0] * TPI / sg!(ik) - pt.ice_coef[1])
+                }
+            } else if p.ice_model == 1 { pt.ice_coef[0] } else { 0. };
+            let diag = -2. * cg!(ik) * ki;
+            let att = if p.ice_model == 0 { 1. } else { expf(pt.ice * diag * dtg) };
             let factor = dd!(ik) / cg!(ik);
             let factor2 = factor * GRAV * wn!(ik) / sg!(ik);
             each!(ith, 1, nth, {
                 let is = ith + (ik - 1) * nth;
-                #[allow(clippy::eq_op)] // SPEC(IS)-SPEC2(IS), with ATT = 1.
-                let same = sp!(is) - sp!(is);
-                phice = phice + same * factor;
-                tauice1 = tauice1 - same * factor2 * t.ecos[ix!(0, is)];
-                tauice2 = tauice2 - same * factor2 * t.esin[ix!(0, is)];
+                let before = sp!(is);
+                sp!(is) = att * before;
+                let delta = sp!(is) - before;
+                phice = phice + delta * factor;
+                tauice1 = tauice1 - delta * factor2 * t.ecos[ix!(0, is)];
+                tauice2 = tauice2 - delta * factor2 * t.esin[ix!(0, is)];
             });
         });
         phice = -1. * DWAT * GRAV * phice / dtg;

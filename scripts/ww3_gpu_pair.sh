@@ -24,6 +24,7 @@ cases=(default_{2500,20,8,6} calm_2500 light_2500 storm_{6,2500} strain_20 isotr
         circle_2500 t700_{2500,8} romero2_20 filipot_{2500,20} noshelter_2500
         flatswell_2500 sharp_2500 tp1.{1..10} tp2.{1..4} tp2.4_curv tp2.15 leg1 leg2)
 if (($# == 0)); then set -- "${cases[@]}"; fi
+cases+=(ice1_20 ice1dated_20 ice1zero_20 ice1storm_20 iceweak_20)
 for tag in "$@"; do
     if [[ " ${cases[*]} " != *" $tag "* || $tag == *" "* ]]; then
         echo "Unknown case $tag" >&2
@@ -40,9 +41,10 @@ for tag in "$@"; do
             # shellcheck disable=SC2034
             variant=${tag%_*}
             depth=${tag##*_}
-            if [[ $variant == isotropic ]]; then variant=default; fi
+            if [[ $variant == isotropic || $variant == iceweak ]]; then variant=default; fi
             # shellcheck disable=SC1091
             source "$base/scripts/ts1_variants.sh"
+            if [[ $tag == iceweak_20 ]]; then ice1="0.3:0.00001"; fi
             if [[ $tag == isotropic_20 ]]; then sds4='&SDS4 SDSCUM=0.4 /'; fi
             ;;
     esac
@@ -59,6 +61,9 @@ for tag in "$@"; do
         if [[ -n $sds4 ]]; then
             sed -i "/END OF NAMELISTS/i $sds4" input/namelists_HOMOGENEOUS.nml
         fi
+    fi
+    if [[ $case_name == ww3_ts1 && -n ${ice1:-} ]]; then
+        sh "$base/regtests/capture/ice1_shel.sh" ref/ww3_shel.nml "$ice1"
     fi
     if [[ -f input/track_i.ww3 ]]; then cp input/track_i.ww3 ref/; fi
     if [[ $tag == tp1.6 ]]; then cp input/ww3_prep_curr.inp ref/ww3_prep.inp; fi
