@@ -54,7 +54,7 @@ pub fn reflect(
         (coef * (crate::fork_math::log10(miche, 1) + 4.5) + 1.5 * miche).max(0.005)
     };
     let base = if q[5] > 0. { ramp(c[2], 0.07) } else { 1. };
-    let gain = |k: usize| powf((0.75 * TPI * f / t.sig[k]).max(1.), q[9]);
+    fn gain(f: f32, sig: f32, power: f32) -> f32 { powf((0.75 * TPI * f / sig).max(1.), power) }
     let fac1 = 1. / (0.5 * n as f32);
     if c[0] > 0. {
         let fac2 = 1.57 / (0.5 * n as f32);
@@ -66,7 +66,7 @@ pub fn reflect(
         let normal = d[0] as usize;
         each!(k, 0, nk - 1, {
             let coeff = if q[5] > 0. {
-                q[8].min(c[0] * (gain(k + 1) * base))
+                q[8].min(c[0] * (gain(f, t.sig[k + 1], q[9]) * base))
             } else {
                 c[0]
             };
@@ -98,7 +98,7 @@ pub fn reflect(
     }
     if (q[1] > 0. && r.tx + r.ty < 2.) || (q[3] > 0. && r.berg > 0.) {
         let (b, h) = if q[5] > 0. {
-            let g = gain(nk + 1);
+            let g = gain(f, t.sig[nk + 1], q[9]);
             (q[8].min(c[1] * (g * base)), q[8].min(g * ramp(c[3], 0.007)))
         } else {
             (c[1], c[3])
