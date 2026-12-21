@@ -127,7 +127,17 @@ perl substitution on `strt.rs` a fault, 2026-11-01). Every fault was caught but 
 - The `O4`, `O5` and `O6` switches of `switch_chaceon_shrd` print plots to the log in Fortran; Rust prints one line.
   They write no file. The Fortran log is not compared.
 - `ww3_tp1.6` also uses `ITYPE` 1 and was not run; the survey's other cases are outside the 16.
-- Unstructured grids (`UNGTYPE`) stop in the `ModDef` reader, as before. No timing was taken.
+- (v) For the PDLIB switch at WW3@c0eacbc4, the LIMON case
+  (`ww3_tp2.6`, `ww3_grid_pdlib.nml`) matched the cold restart with WW3's
+  grid as input. With the reference run in `$ref`, reproduce from the repository root.
+  This checks initialization only. The other readers still reject unstructured grids.
+
+  ```sh
+  d=$(mktemp -d)
+  cp "$ref"/{ww3_strt.inp,mod_def.ww3} "$d/"
+  cargo run --manifest-path rust/Cargo.toml --release -p ww3_strt -- "$d"
+  cmp "$ref/restart.ww3" "$d/restart.ww3"
+  ```
 
 ## Reproduce
 

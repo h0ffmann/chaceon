@@ -326,6 +326,14 @@ impl ModDef {
     }
 
     pub fn read(path: &str) -> Self {
+        Self::read_grid(path, false)
+    }
+
+    pub(crate) fn read_start(path: &str) -> Self {
+        Self::read_grid(path, true)
+    }
+
+    fn read_grid(path: &str, start: bool) -> Self {
         let mut r = Records::open(path);
         let mut m = ModDef::default();
 
@@ -353,7 +361,7 @@ impl ModDef {
         let gtype = c.i();
         m.flagll = c.i() != 0;
         m.iclose = c.i();
-        assert!(gtype == 1 || gtype == 2, "only rectilinear and curvilinear grids are implemented");
+        assert!((1..=3).contains(&gtype), "unknown grid type {gtype}");
         m.gtype = gtype;
         c.done("GTYPE");
 
@@ -370,6 +378,17 @@ impl ModDef {
                     m.ygrd.push(m.y0 + iy as f32 * m.sy);
                 }
             }
+        } else if gtype == 3 {
+            // W3IOGR, UNGTYPE. W3STRT needs the coordinates, not the solver or connectivity.
+            assert!(start && m.is_ww3_gpu(), "unstructured grids require the PDLIB ww3_strt path");
+            assert_eq!(ny, 1);
+            assert_eq!(c.len(), 136, "unexpected PDLIB solver record");
+            c = r.next();
+            (m.x0, m.y0, m.sx, m.sy) = (c.f(), c.f(), c.f(), c.f());
+            let _dxymax = c.f();
+            m.xgrd = (0..nx).map(|_| c.d() as f32).collect();
+            m.ygrd = (0..nx).map(|_| c.d() as f32).collect();
+            c.skip(c.len() - c.p);
         } else {
             m.xgrd = c.fs(ny * nx);
             m.ygrd = c.fs(ny * nx);
@@ -437,6 +456,11 @@ impl ModDef {
         let mut c = r.next();
         m.gridshift = c.d();
         c.done("GRIDSHIFT");
+        if gtype == 3 {
+            let mut c = r.next();
+            let _nitersec1 = c.i();
+            c.done("NITERSEC1");
+        }
 
         let mut c = r.next();
         m.mapwn = c.is(nfull);
@@ -504,6 +528,17 @@ impl ModDef {
         m.delab = c.f();
         m.fwtable = c.fs(301);
         c.done("FACP");
+        if gtype == 3 {
+            assert!(m.fnames[..4].iter().all(|name| name == "Not defined"), "expected LN0 ST0 NL0 BT0");
+            let mut c = r.next();
+            (m.sdbc1, m.sdbc2, m.fdonly) = (c.f(), c.f(), c.i() != 0);
+            c.done("SDBC1");
+            let mut c = r.next();
+            (m.wdcg, m.wdth) = (c.f(), c.f());
+            c.done("WDCG");
+            assert!(r.try_next().is_none(), "unsupported PDLIB source records");
+            return m;
+        }
 
         let mut c = r.next();
         if c.len() == 4 {
