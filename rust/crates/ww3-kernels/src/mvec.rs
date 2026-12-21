@@ -78,7 +78,7 @@ pub fn pow(x: f32, y: f32, lane: i32, n: i32, fork: u32) -> f32 {
 pub fn tanh(x: f32, lane: i32, n: i32, fork: u32) -> f32 {
     #[cfg(ww3_mvec)]
     if fork != 0 && lane <= n / 4 * 4 && x.is_finite() {
-        let index = (x.to_bits() & 0x7ff80000).saturating_sub(0x3cf80000).min(0x04280000);
+        let index = ((x.to_bits() & 0x7ff80000).max(0x3cf80000) - 0x3cf80000).min(0x04280000);
         let i = (index >> 17) as usize;
         let c = |j: usize| f64::from_bits(TANH[i + j]);
         let a = x.abs() as f64;

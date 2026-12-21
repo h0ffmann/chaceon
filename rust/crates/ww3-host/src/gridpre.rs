@@ -398,13 +398,13 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
         m.ic4 = Some([v.r("IC4FMIN"), v.r("IC4KIBK")]);
     }
     if switches.ref1 {
-        let mut v = Vars::new(vec![r("REFCOAST", 0.), r("REFSUBGRID", 0.), r("REFUNSTSOURCE", 0.),
+        let mut v = Vars::new(vec![r("REFMAP", 0.), r("REFMAPD", 0.), r("REFCOAST", 0.), r("REFSUBGRID", 0.), r("REFUNSTSOURCE", 0.),
             r("REFICEBERG", 0.), r("REFFREQ", 0.), r("REFSLOPE", 0.22),
             r("REFCOSP_STRAIGHT", 4.), r("REFRMAX", 1.), r("REFFREQPOW", 2.)]);
         readnl("REF1", &mut v);
         let pars = [v.r("REFCOAST"), v.r("REFSUBGRID"), v.r("REFUNSTSOURCE"), v.r("REFICEBERG"),
             0., v.r("REFFREQ"), v.r("REFSLOPE"), v.r("REFCOSP_STRAIGHT"), v.r("REFRMAX"), v.r("REFFREQPOW")];
-        if pars[..4].iter().any(|&x| x != 0.) { refuse("active reflection"); }
+        if v.r("REFMAP") != 0. || v.r("REFMAPD") != 0. { refuse("external reflection maps"); }
         m.ref1 = Some(pars);
     }
 
@@ -1354,6 +1354,7 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
         }
     }
     m.maptmp = (0..nx * ny).map(|t| mapsta[t] + 8 * mapst2[t]).collect();
+    if let Some(pars) = m.ref1 { reflection_grid(&mut m, &mapsta, pars); }
     m.mapwn = (0..nfull).map(|isp| 1 + (isp / nthu) as i32).collect();
     m.mapth = (0..nfull).map(|isp| 1 + (isp % nthu) as i32).collect();
 
@@ -1569,4 +1570,62 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
 /// `SQRT(GRAV)`, which gfortran folds: the correctly rounded root of the `REAL` constant.
 pub fn sqrt_real(x: Real) -> Real {
     x.sqrt()
+}
+
+// WW3@c0eacbc4 w3gdatmd.F90:3394-3540, the eight neighbours start due east.
+fn reflection_grid(m: &mut ModDef, sta: &[i32], p: [f32; 10]) {
+    let (nx, ny, nth) = (m.nx as usize, m.ny as usize, m.nth);
+    m.reflc = vec![[0., 0., p[6], 0.]; m.nsea as usize+1];
+    m.refld = vec![[0; 6]; m.nsea as usize+1];
+    for j in 1..4 { m.rref[j] = (p[j] > 0.) as i32; }
+    if p[0] > 0. && m.gtype != 1 { refuse("curvilinear shoreline orientation"); }
+    for y in 1..ny-1 {
+        for x in 1..nx-1 {
+            let i = x*ny+y;
+            m.rref[0] = (p[0] > 0. && !(m.flagll && m.ygrd[i] > 85.)) as i32;
+            if sta[i] <= 0 { continue; }
+            let sea = m.mapfs[i] as usize;
+            let c = &mut m.reflc[sea];
+            if p[1] > 0. && m.trflag != 0 { c[1] = (1.-m.trnx[i]).max(1.-m.trny[i]); }
+            if p[3] > 0. { c[3] = 1.; }
+            if m.rref[0] == 0 { continue; }
+            let n = [i+ny,i+ny+1,i+1,i-ny+1,i-ny,i-ny-1,i-1,i+ny-1].map(|j| m.maptmp[j]);
+            if !n.contains(&0) { continue; }
+            let d = &mut m.refld[sea];
+            d[2] = ((n[0]>=1) != (n[4]>=1)) as i32;
+            d[3] = ((n[2]>=1 || n[6]>=1) && !(n[2]==1 && n[6]>=1)) as i32;
+            let dx = m.sx * m.clats[sea-1];
+            let angles = [0., m.sy.atan2(dx), PI*0.5, m.sy.atan2(-dx)];
+            let (mut sin, mut cos, mut count) = (0.,0.,0);
+            for k in 0..8 {
+                if n[k]==0 && n[(k+7)%8]==0 && n[(k+1)%8]==0 && n[(k+4)%8]!=0 {
+                    let angle = angles[k%4] + if k>=4 { PI } else { 0. };
+                    cos += angle.cos();
+                    sin += angle.sin();
+                    count += 1;
+                }
+            }
+            if count>0 {
+                c[0] = p[0];
+                d[1] = if count>1 {1} else {2};
+                d[0] = 1+(nth+(sin.atan2(cos)/TPI*nth as f32).round() as i32)%nth;
+            } else {
+                for k in 0..8 {
+                    if n[k]==0 && n[(k+1)%8]==0 && n[(k+4)%8]!=0 {
+                        c[0]=p[0];
+                        d[0]=1+((2*k as i32+1)*nth/16)%nth;
+                        d[1]=1;
+                    }
+                }
+                if c[0]<=0. {
+                    for k in (0..8).step_by(2) {
+                        if n[k]==0 && n[(k+4)%8]!=0 {
+                            c[0]=p[0];
+                            d[0]=1+k as i32*nth/8;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

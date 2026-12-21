@@ -1017,6 +1017,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     let mut p = m.srce(t.params, r.flogrd);
     // INFLAGS2(4): ice concentration is in this run, so W3SRCE scales the source terms by it.
     p.inflags2_4 = r.ice.is_some() as u32;
+    p.refpars = m.ref1.unwrap_or_default();
     p.ice_model = if m.is1.is_some() { 1 } else if m.ic4.is_some() { 4 } else { 0 };
     p.ic4_bounds = m.ic4.unwrap_or_default();
     if p.ice_model == 1 && r.ice.is_some() {
@@ -1769,6 +1770,18 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
 
                 if flsou {
+                    let reflection = |i: usize| {
+                        use ww3_kernels::ref1::Reflection;
+                        if m.ref1.is_none() { return Reflection::default(); }
+                        let cell = (m.mapsf[i-1+2*nsea]-1) as usize;
+                        let mut c = m.reflc[i];
+                        c[3] *= berg[i];
+                        let fac = if m.flagll { f32::from_bits(0x3716feb5) } else { 1. };
+                        let (dx,dy) = if m.gtype == 1 { (m.sx*m.clats[i-1],m.sy) }
+                            else { (metrics.hpfac[cell],metrics.hqfac[cell]) };
+                        Reflection { c, d:m.refld[i], dx:dx/fac, dy:dy/fac, berg:berg[i],
+                            tx:m.trnx.get(cell).copied().unwrap_or(1.), ty:m.trny.get(cell).copied().unwrap_or(1.) }
+                    };
                     let point = |isea: usize, s: &State| SrcePoint {
                         srce_call: SRCE_DIRECT,
                         it,
@@ -1778,6 +1791,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                         ustar: s.ust[isea],
                         ustdir: s.ustdir[isea],
                         ice: s.ice[isea],
+                        reflection: reflection(isea),
                         ice_coef: r.ice_params.each_ref().map(|f| f.as_ref().map_or(0., |v| v.fan[field_cell(m, isea)])),
                         dtg,
                         dair: DAIR,
@@ -1842,6 +1856,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                 ustar: *t.ust,
                                 ustdir: *t.ustdir,
                                 ice: s.ice[isea],
+                                reflection: reflection(isea),
                                 ice_coef: r.ice_params.each_ref().map(|f| f.as_ref().map_or(0., |v| v.fan[field_cell(m, isea)])),
                                 dtg,
                                 dair: DAIR,

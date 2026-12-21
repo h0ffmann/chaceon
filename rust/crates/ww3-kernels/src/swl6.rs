@@ -97,6 +97,24 @@ pub fn w3swl6(
     o: usize,
     k_off: usize,
 ) {
+    swell(p, sig, dden, a, cg, wn, s, d, o, k_off, 0);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn swell(
+    p: &Swl6Params,
+    sig: &[Real],
+    dden: &[Real],
+    a: &[Real],
+    cg: &[Real],
+    wn: &[Real],
+    s: &mut [Real],
+    d: &mut [Real],
+    o: usize,
+    k_off: usize,
+    sig_off: usize,
+) {
     let (nk, nth) = (p.nk as usize, p.nth as usize);
     let nspec = nk * nth;
     let mut is = 0;
@@ -155,11 +173,11 @@ pub fn w3swl6(
             // `BN = ANAR*(ABAND*SIG(1:NK)*DTH)*WN**3`: `(ANAR*((ABAND*SIG)*DTH))*WN**3`, and
             // `WN**3` is `(WN*WN)*WN` at -O3.
             let w = wn[k_off + ik - 1];
-            let bn = (anar * ((ab * sig[ik - 1]) * p.dth)) * ((w * w) * w);
+            let bn = (anar * ((ab * sig[sig_off + ik - 1]) * p.dth)) * ((w * w) * w);
             // `-(2./3.)*B1*SIG(IK)*SQRT(BN(IK))` is `-((((2./3.)*B1)*SIG)*SQRT(BN))`: a sign flip after
             // the product. The flip is an integer operation so that no compiler moves the negation
             // into an operand, which would change the sign of a NaN (`W3FLX1` has the same trap).
-            let t = core::hint::black_box(((2.0f32 / 3.0f32) * b1) * sig[ik - 1] * sqrtf(bn));
+            let t = core::hint::black_box(((2.0f32 / 3.0f32) * b1) * sig[sig_off + ik - 1] * sqrtf(bn));
             ddis = f32::from_bits(t.to_bits() ^ 0x8000_0000);
         }
         // `D(IKN+(ITH-1)) = DDIS` (`:397-399`).

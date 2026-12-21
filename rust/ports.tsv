@@ -200,3 +200,4 @@ w3fld2md:w3fld2	model/src/w3fld2md.F90:65-590	526	translated	GFS source step, ru
 w3fld1md:appendtail	model/src/w3fld1md.F90:878-1170	293	translated	GFS source step, rust/port_report/APPENDTAIL.md	rust/crates/ww3-kernels/src/fld2.rs
 w3srcemd:calc_fpi	model/src/w3srcemd.F90:2428-2545	118	translated	GFS source step, rust/port_report/CALC_FPI.md	rust/crates/ww3-kernels/src/fld2.rs
 w3fld1md:wnd2z0m	model/src/w3fld1md.F90:1251-1375	125	translated	GFS source step, rust/port_report/WND2Z0M.md	rust/crates/ww3-kernels/src/fld2.rs
+w3ref1md:w3sref	model/src/w3ref1md.F90:111-670	560	translated	structured coast, tp1.7, rust/port_report/W3SREF.md	rust/crates/ww3-kernels/src/ref1.rs

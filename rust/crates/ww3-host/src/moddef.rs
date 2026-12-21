@@ -194,6 +194,9 @@ pub struct ModDef {
     pub is1: Option<[f32; 2]>,
     pub ic4: Option<[f32; 2]>,
     pub ref1: Option<[f32; 10]>,
+    pub rref: [i32; 4],
+    pub reflc: Vec<[f32; 4]>,
+    pub refld: Vec<[i32; 6]>,
     pub rwindc: Option<f32>,
     /// WW3@5123f40d model/src/w3iogrmd.F90:1540-1581, :1649-1651.
     pub sintailpar: Vec<f32>,
@@ -508,10 +511,10 @@ impl ModDef {
             c = r.next();
         }
         if c.len() == (14 + 10 * (m.nsea as usize + 1)) * 4 {
-            assert!(c.is(4).iter().all(|&x| x == 0), "active reflection is unsupported");
+            m.rref = c.is(4).try_into().unwrap();
             m.ref1 = Some(c.fs(10).try_into().unwrap());
-            c.fs(4 * (m.nsea as usize + 1));
-            c.is(6 * (m.nsea as usize + 1));
+            m.reflc = (0..=m.nsea).map(|_| std::array::from_fn(|_| c.f())).collect();
+            m.refld = (0..=m.nsea).map(|_| std::array::from_fn(|_| c.i())).collect();
             c.done("REF1");
             c = r.next();
         }

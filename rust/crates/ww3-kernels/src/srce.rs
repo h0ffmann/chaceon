@@ -32,6 +32,7 @@ pub const SRCE_BT4: i32 = 4;
 pub struct SrceParams {
     pub st6: crate::st6::Params,
     pub fld2: crate::fld2::Params,
+    pub refpars: [Real; 10],
     pub tr1: u32,
     pub ice_model: u32,
     pub ic4_bounds: [Real; 2],
@@ -113,6 +114,7 @@ pub struct SrcePoint {
     pub ustar: Real,
     pub ustdir: Real,
     pub ice: Real,
+    pub reflection: crate::ref1::Reflection,
     pub ice_coef: [Real; 2],
     pub dtg: Real,
     pub dair: Real,
@@ -583,10 +585,8 @@ pub fn w3srce(
         }
         if st6.enabled != 0 {
             let q = crate::sin6::Sin6Point { uabs:u10abs, ustar, usdir:ustdir, cd:cd_unused, dair };
-            let mut result = [crate::sin6::Sin6Out::default()];
-            crate::sin6::w3sin6(&st6.input, t.sig2, t.dden2, t.ecos, t.esin, spec, cg1, w.wn2,
-                &q, w.vsin, w.vdin, w.w_sds, &mut result, so, ko, o_sds, 0);
-            let r = result[0];
+            let r = crate::sin6::input(&st6.input, t.sig2, t.dden2, t.ecos, t.esin, spec, cg1, w.wn2,
+                &q, w.vsin, w.vdin, w.w_sds, so, ko, o_sds);
             (tauwx, tauwy, tauwax, tauway) = (r.tauwx, r.tauwy, r.tauwnx, r.tauwny);
             let [base, low, cap, width] = st6.chk;
             let min = if st6.cap == 0 { base } else {
@@ -606,7 +606,7 @@ pub fn w3srce(
                 w.w_sds, so, ko, o_sds);
             if st6.swell_on != 0 {
                 // Store the separate swell terms until the ordered source addition.
-                crate::swl6::w3swl6(&st6.swell, &t.sig[1..], t.dden, spec, cg1, wn1, w.vsbt, w.vdbt, so, ko);
+                crate::swl6::swell(&st6.swell, t.sig, t.dden, spec, cg1, wn1, w.vsbt, w.vdbt, so, ko, 1);
                 each!(is, 1, nspec, {
                     w.w_sds[ix!(o_sds, is)] = v!(vsbt, is);
                     w.w_sds[ix!(o_sds + nspec as usize, is)] = v!(vdbt, is);
@@ -851,6 +851,10 @@ pub fn w3srce(
         } else {
             charn = p.fld2.tail[3];
         }
+    }
+    let r = &pt.reflection;
+    if r.c[0] > 0. || r.c[1] > 0. || (r.c[3] > 0. && r.berg > 0.) {
+        crate::ref1::reflect(p, t, r, spec, cg1, so, ko, w.vs, dtg);
     }
     if it == 0 {
         each!(is, 1, nspec, {

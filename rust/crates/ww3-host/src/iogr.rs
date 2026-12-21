@@ -171,10 +171,10 @@ pub fn write(m: &ModDef, path: &str) {
         o.end();
     }
     if let Some(pars) = m.ref1 {
-        o.is(&[0; 4]);
+        o.is(&m.rref);
         o.fs(&pars);
-        for _ in 0..=m.nsea { o.fs(&[0., 0., pars[6], 0.]); }
-        for _ in 0..=m.nsea { o.is(&[0; 6]); }
+        for v in &m.reflc { o.fs(v); }
+        for v in &m.refld { o.is(v); }
         o.end();
     }
     if let Some(bounds) = m.ic4 {

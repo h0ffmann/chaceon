@@ -461,6 +461,27 @@ pub fn w3sin6(
     work_off: usize,
     out_off: usize,
 ) {
+    out[out_off] = input(p, sig2, dden2, ecos, esin, a, cg, wn2, pt, s, d, work, spec_off, cg_off, work_off);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn input(
+    p: &Sin6Params,
+    sig2: &[Real],
+    dden2: &[Real],
+    ecos: &[Real],
+    esin: &[Real],
+    a: &[Real],
+    cg: &[Real],
+    wn2: &[Real],
+    pt: &Sin6Point,
+    s: &mut [Real],
+    d: &mut [Real],
+    work: &mut [Real],
+    spec_off: usize,
+    cg_off: usize,
+    work_off: usize,
+) -> Sin6Out {
     let (nk, nth, nspec) = (p.nk as usize, p.nth as usize, p.nspec as usize);
     let (ustar, usdir) = (pt.ustar, pt.usdir);
     let dth = p.dth;
@@ -607,5 +628,5 @@ pub fn w3sin6(
         reach |= (ext as u32) << 12;
     }
 
-    out[out_off] = Sin6Out { tauwx, tauwy, tauwnx, tauwny, iters, reach };
+    Sin6Out { tauwx, tauwy, tauwnx, tauwny, iters, reach }
 }
