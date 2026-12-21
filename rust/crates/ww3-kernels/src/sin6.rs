@@ -26,12 +26,13 @@
 use crate::constants::{DAIR, DWAT, GRAV, TPI};
 use crate::real::Real;
 use crate::util::{pow2, pow3, sign};
-use ww3_libm::{expf, logf, powf, sincosf, sqrtf, tanhf};
+use ww3_libm::{logf, sincosf, sqrtf};
 
 /// Scalars `W3SIN6` and its helpers read from `W3GDATMD`. Shared with the device.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sin6Params {
+    pub ww3_gpu: u32,
     pub nk: i32,
     pub nth: i32,
     pub nspec: i32,
@@ -204,7 +205,7 @@ fn grid10(p: &Sin6Params, w: &mut [Real], l: &Lay, nk: usize, nk10: usize) -> bo
         while (i as i32) < irange_len(1, nk10 as i32, 1) {
             // IK10Hz = REAL(IRANGE(1,NK10Hz,1)), SIG10Hz = SIG(1)*XFR**(IK10Hz-1.0)
             let ik10 = irange_at(1, 1, i as i32 + 1) as Real;
-            w[l.sig10 + i] = sig1 * powf(xfr, ik10 - 1.0);
+            w[l.sig10 + i] = sig1 * crate::mvec::pow(xfr, ik10 - 1.0, i as i32 + 1, nk10 as i32, p.ww3_gpu);
             i += 1;
         }
         i = 0;
@@ -341,7 +342,7 @@ fn lfactor(
         while ikl <= ITERMAX {
             i = 0;
             while i < nk10 {
-                w[l.lf10 + i] = min_nm(expf(w[l.ucinv + i] * rtau), 1.0);
+                w[l.lf10 + i] = min_nm(crate::mvec::exp(w[l.ucinv + i] * rtau, i as i32 + 1, nk10 as i32, p.ww3_gpu), 1.0);
                 i += 1;
             }
             // TAU_NND is only printed (`:991`, test output), so it is not computed.
@@ -533,7 +534,7 @@ pub fn w3sin6(
             let is = ith + ik * nth;
             let cinv2 = wn2[spec_off + is] / sig2[is];
             let w1 = pow2(max_nm(uproxy * cinv2 * (ecos[is] * cosu + esin[is] * sinu) - 1., 0.));
-            let dv = dair_w * sig2[is] * (2.8 - (1. + tanhf(10. * sqrtbn2 * w1 - 11.))) * sqrtbn2 * w1;
+            let dv = dair_w * sig2[is] * (2.8 - (1. + crate::mvec::tanh(10. * sqrtbn2 * w1 - 11., is as i32 + 1, p.nspec, p.ww3_gpu))) * sqrtbn2 * w1;
             d[spec_off + is] = dv;
             let sv = dv * a[spec_off + is];
             s[spec_off + is] = sv;
@@ -589,7 +590,7 @@ pub fn w3sin6(
                 let cinv2 = wn2[spec_off + is] / sig2[is];
                 let w2 = pow2(min_nm(uproxy * cinv2 * (ecos[is] * cosu + esin[is] * sinu) - 1., 0.));
                 let dv = d[spec_off + is]
-                    - (dair_w * sig2[is] * p.sin6a0 * (2.8 - (1. + tanhf(10. * sqrtbn2 * w2 - 11.))) * sqrtbn2 * w2);
+                    - (dair_w * sig2[is] * p.sin6a0 * (2.8 - (1. + crate::mvec::tanh(10. * sqrtbn2 * w2 - 11., is as i32 + 1, p.nspec, p.ww3_gpu))) * sqrtbn2 * w2);
                 d[spec_off + is] = dv;
                 let sv = dv * a[spec_off + is];
                 s[spec_off + is] = sv;

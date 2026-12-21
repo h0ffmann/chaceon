@@ -158,6 +158,7 @@ struct Switches {
     bt4: bool,
     tr1: bool,
     gfs: bool,
+    st6: bool,
     ic1: bool,
     ic4: bool,
     ref1: bool,
@@ -166,18 +167,21 @@ struct Switches {
 pub fn run_switch(dir: &str, switches: &str) {
     let keys: Vec<_> = switches.split_whitespace().collect();
     let has = |k| keys.contains(&k);
-    for key in ["PR3", "UQ", "FLX0", "ST4", "STAB0", "NL1", "DB1", "BS0"] {
+    for key in ["PR3", "UQ", "STAB0", "NL1", "DB1", "BS0"] {
         if !has(key) { refuse(&format!("switch file without {key}")); }
     }
-    for choices in [&["LN1", "SEED"][..], &["BT1", "BT4"], &["TR0", "TR1"], &["IC0", "IC1", "IC4"], &["IS0", "IS1"], &["REF0", "REF1"]] {
+    for choices in [&["ST4", "ST6"][..], &["FLX0", "FLX4"], &["LN1", "SEED"], &["BT1", "BT4"], &["TR0", "TR1"], &["IC0", "IC1", "IC4"], &["IS0", "IS1"], &["REF0", "REF1"]] {
         if choices.iter().filter(|k| has(**k)).count() != 1 {
             refuse(&format!("expected one of {choices:?}"));
         }
     }
+    if has("ST6") != has("FLX4") || (has("ST6") && !(has("LN1") && has("BT1") && has("TR0") && has("IC0") && has("REF0"))) {
+        refuse("ST6 requires the lab FLX4 configuration");
+    }
     if has("SEED") != has("FLD2") { refuse("SEED and FLD2 must be paired"); }
     if has("IC1") != has("IS1") { refuse("IC1 and IS1 must be paired"); }
     write_grid(dir, true, Switches {
-        gfs: has("SEED"), bt4: has("BT4"), tr1: has("TR1"), ic1: has("IC1"), ic4: has("IC4"), ref1: has("REF1"),
+        st6: has("ST6"), gfs: has("SEED"), bt4: has("BT4"), tr1: has("TR1"), ic1: has("IC1"), ic4: has("IC4"), ref1: has("REF1"),
     });
 }
 
@@ -467,10 +471,10 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
     m.sswellf = vec![v.r("SWELLF"), v.r("SWELLF2"), v.r("SWELLF3"), v.r("SWELLF4"), v.r("SWELLF5"), v.r("SWELLF6"), v.r("SWELLF7")];
     m.sswellfpar = v.i("SWELLFPAR");
 
-    // SNL1: FLST4 is true in this build, so NLPROP starts at 2.50E7.
+    // SNL1: w3gridmd.F90:1888-1890 sets NLPROP by source package.
     let mut v = Vars::new(vec![
         r("LAMBDA", 0.25),
-        r("NLPROP", 2.50E7),
+        r("NLPROP", if switches.st6 { 3.00E7 } else { 2.50E7 }),
         r("KDCONV", 0.75),
         r("KDMIN", 0.50),
         r("SNLCS1", 5.5),
@@ -846,6 +850,37 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
     m.sstxftftail = 1. / (fachf - 1. - wnmeanptail * 2.) * powf(sign, 2. + wnmeanptail * 2.) * dth;
     m.sstxftwn = 1. / (fachf - 1. - wnmeanp * 2.) * (sign * sign) * powf(sign / crate::gridpre::sqrt_real(GRAV), wnmeanp * 2.) * dth;
     m.fxfm = 2.5 * TPI;
+    if switches.st6 {
+        m.fnames[1] = "BYDB input and dissipation".into();
+        m.fnames[9] = "Hwang (2011) with cap on Cd".into();
+        let mut flx = Vars::new(vec![r("CDFAC", 1.)]);
+        readnl("FLX4", &mut flx);
+        let mut sin = Vars::new(vec![r("SINA0", 0.09), r("SINWS", 32.), r("SINFC", 6.),
+            r("CHKMIN", 0.0095), r("CHKINF", 1e-4), r("CHKCAP", 0.), r("CHKSIG", 5.)]);
+        readnl("SIN6", &mut sin);
+        let mut sds = Vars::new(vec![("SDSET", Val::L(true)), r("SDSA1", 4.75e-6), r("SDSA2", 7e-5),
+            ("SDSP1", Val::I(4)), ("SDSP2", Val::I(4))]);
+        readnl("SDS6", &mut sds);
+        let mut swl = Vars::new(vec![r("SWLB1", 0.0041), ("CSTB1", Val::L(false))]);
+        readnl("SWL6", &mut swl);
+        let q = &mut m.st6;
+        q.enabled = 1;
+        q.drag = flx.r("CDFAC");
+        q.input.sin6a0 = sin.r("SINA0");
+        q.input.sin6ws = sin.r("SINWS");
+        q.fc = sin.r("SINFC");
+        q.chk = [sin.r("CHKMIN"), sin.r("CHKINF"), sin.r("CHKCAP"), sin.r("CHKSIG")];
+        q.cap = (q.chk[2] >= 0.1) as u32;
+        q.diss.sds6et = sds.l("SDSET") as i32;
+        q.diss.sds6a1 = sds.r("SDSA1");
+        q.diss.sds6a2 = sds.r("SDSA2");
+        q.diss.sds6p1 = sds.i("SDSP1");
+        q.diss.sds6p2 = sds.i("SDSP2");
+        q.swell.swl6b1 = swl.r("SWLB1");
+        q.swell.swl6cstb1 = swl.l("CSTB1") as i32;
+        q.swell_on = (q.swell.swl6b1 > 0.) as u32;
+        m.fxfm = q.fc * TPI;
+    }
     m.fxpm = 4.0 * GRAV / 28.;
     m.xfc = 3.0;
     m.facti1 = 1. / logf(xfr);
@@ -1468,6 +1503,10 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
     let (delab, fwtable) = tabu_fw();
     m.delab = delab;
     m.fwtable = fwtable;
+    if switches.st6 {
+        reached.push("FLX4 ST6".into());
+        return (m, reached);
+    }
     let sigmax = m.sig[nku];
     let (deltauw, delu, taut) = tabu_stress(m.zzwnd, m.aalpha, m.zz0max);
     let (delust, delalp, tauhft) = tabu_tauhf(sigmax, m.aalpha, m.bbeta, m.zzalp, m.zz0max);

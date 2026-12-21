@@ -1016,6 +1016,7 @@ impl Sin6Capture {
             calls.push(Sin6Call { point, a, cg, wn2, out, s, d });
         }
         let params = ww3_kernels::sin6::Sin6Params {
+            ww3_gpu: 0,
             nk: h[0],
             nth: h[1],
             nspec: h[2],

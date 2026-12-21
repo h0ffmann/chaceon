@@ -189,6 +189,7 @@ pub struct ModDef {
     pub btbeta: f32,
     /// WW3@5123f40d model/src/w3iogrmd.F90:923. Absent at MetOcean 92e2cf66.
     pub ic_numerics: Option<bool>,
+    pub st6: ww3_kernels::st6::Params,
     pub fld2: Option<(i32, [f32; 4])>,
     pub is1: Option<[f32; 2]>,
     pub ic4: Option<[f32; 2]>,
@@ -521,83 +522,116 @@ impl ModDef {
             c.done("IC4");
             c = r.next();
         }
+        let split = m.is_ww3_gpu();
+        let st6 = m.fnames[1] == "BYDB input and dissipation";
+        if st6 {
+            m.st6.drag = c.f();
+            c.done("FLX4");
+            c = r.next();
+        }
         let gfs = m.fnames[0] == "------------------------------";
         if !gfs {
             (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
             c.done("SLNC1");
             c = r.next();
         }
-        m.zzwnd = c.f();
-        m.aalpha = c.f();
-        m.zz0max = c.f();
-        m.bbeta = c.f();
-        m.ssinthp = c.f();
-        m.zzalp = c.f();
-        m.ttauwshelter = c.f();
-        m.sswellfpar = c.i();
-        m.sswellf = c.fs(7);
-        m.ssinbr = c.f();
-        m.zz0rat = c.f();
-        m.ssdsc = c.fs(21);
-        m.ssdsiso = c.i();
-        m.ssdsbr = c.f();
-        m.ssdsbt = c.f();
-        m.ssdsbm = c.fs(5);
-        m.ssdsp = c.f();
-        m.ssdscos = c.f();
-        m.ssdsdth = c.f();
-        m.wwnmeanp = c.f();
-        m.wwnmeanptail = c.f();
-        m.sstxftf = c.f();
-        m.sstxftftail = c.f();
-        m.sstxftwn = c.f();
-        c.f(); // SSTXFTF again
-        c.f(); // SSTXFTWN again
-        m.ssdsbrf1 = c.f();
-        m.ssdsbrf2 = c.f();
-        m.ssdsbrfdf = c.i();
-        m.ssdsbck = c.f();
-        m.ssdsabk = c.f();
-        m.ssdspbk = c.f();
-        m.ssdsbint = c.f();
-        m.ffxpm = c.f();
-        m.ffxfm = c.f();
-        m.ffxfa = c.f();
-        m.ssdshck = c.f();
-        let split = m.is_ww3_gpu();
-        if !split {
-            m.read_stress(&mut c);
-            m.tauhft2 = c.fs(101 * 201 * 51);
-        }
-        m.iktab = c.is(nk * NDTAB);
-        m.dcki = c.fs(NKHS * NKD);
-        m.qbi = c.fs(NKHS * NKD);
-        // SATINDICES and SATWEIGHTS are (NTH-1, NTH) here, read from what is left of the record.
-        let left = c.len() - c.p;
-        let sat = left - 4 - nspec * nspec * 4 - if split { 15 * 4 } else { 0 };
-        assert_eq!(sat % (8 * nth), 0, "invalid ST4 saturation table");
-        m.sat_n = (sat / 8 / nth) as i32;
-        m.satindices = c.is(sat / 8);
-        m.satweights = c.fs(sat / 8);
-        m.dikcumul = c.i();
-        m.cumulw = c.fs(nspec * nspec);
-        if split {
-            m.sintailpar = c.fs(5);
-            m.capchnk = c.fs(10);
-            assert!(m.sintailpar[0] > 0.5, "non-tabulated ST4 tail is not implemented");
-        }
-        c.done("ST4");
-        if split {
-            let mut c = r.next();
-            m.read_stress(&mut c);
-            c.done("TAUT");
-            if m.ttauwshelter > 0. {
-                let mut c = r.next();
+        if st6 {
+            let q = &mut m.st6;
+            q.enabled = 1;
+            q.input.sin6a0 = c.f();
+            q.input.ww3_gpu = 1;
+            q.diss.sds6et = c.i();
+            q.diss.sds6a1 = c.f();
+            q.diss.sds6a2 = c.f();
+            q.diss.sds6p1 = c.i();
+            q.diss.sds6p2 = c.i();
+            q.swell_on = c.i() as u32;
+            q.swell.swl6b1 = c.f();
+            q.swell.swl6cstb1 = c.i();
+            q.input.sin6ws = c.f();
+            q.fc = c.f();
+            q.chk = [c.f(), c.f(), c.f(), c.f()];
+            q.cap = c.i() as u32;
+            c.done("ST6");
+            q.fxfm = m.fxfm;
+            q.fxpm = m.fxpm;
+            q.nk10 = ww3_kernels::sin6::nk10hz(m.nk, m.sig[1], m.xfr) as u32;
+            (q.input.nk, q.input.nth, q.input.nspec, q.input.dth, q.input.xfr) = (m.nk, m.nth, m.nk*m.nth, m.dth, m.xfr);
+            (q.diss.nk, q.diss.nth, q.diss.dth, q.diss.xfr) = (m.nk, m.nth, m.dth, m.xfr);
+            (q.swell.nk, q.swell.nth, q.swell.dth) = (m.nk, m.nth, m.dth);
+            q.means = ww3_kernels::spr6::Spr6Params { nk:m.nk, nth:m.nth, dth:m.dth, fte:m.fte, ftf:m.ftf, ftwn:m.ftwn };
+        } else {
+            m.zzwnd = c.f();
+            m.aalpha = c.f();
+            m.zz0max = c.f();
+            m.bbeta = c.f();
+            m.ssinthp = c.f();
+            m.zzalp = c.f();
+            m.ttauwshelter = c.f();
+            m.sswellfpar = c.i();
+            m.sswellf = c.fs(7);
+            m.ssinbr = c.f();
+            m.zz0rat = c.f();
+            m.ssdsc = c.fs(21);
+            m.ssdsiso = c.i();
+            m.ssdsbr = c.f();
+            m.ssdsbt = c.f();
+            m.ssdsbm = c.fs(5);
+            m.ssdsp = c.f();
+            m.ssdscos = c.f();
+            m.ssdsdth = c.f();
+            m.wwnmeanp = c.f();
+            m.wwnmeanptail = c.f();
+            m.sstxftf = c.f();
+            m.sstxftftail = c.f();
+            m.sstxftwn = c.f();
+            c.f(); // SSTXFTF again
+            c.f(); // SSTXFTWN again
+            m.ssdsbrf1 = c.f();
+            m.ssdsbrf2 = c.f();
+            m.ssdsbrfdf = c.i();
+            m.ssdsbck = c.f();
+            m.ssdsabk = c.f();
+            m.ssdspbk = c.f();
+            m.ssdsbint = c.f();
+            m.ffxpm = c.f();
+            m.ffxfm = c.f();
+            m.ffxfa = c.f();
+            m.ssdshck = c.f();
+            if !split {
+                m.read_stress(&mut c);
                 m.tauhft2 = c.fs(101 * 201 * 51);
-                c.done("TAUHFT2");
             }
-        }
+            m.iktab = c.is(nk * NDTAB);
+            m.dcki = c.fs(NKHS * NKD);
+            m.qbi = c.fs(NKHS * NKD);
+            // SATINDICES and SATWEIGHTS are (NTH-1, NTH) here, read from what is left of the record.
+            let left = c.len() - c.p;
+            let sat = left - 4 - nspec * nspec * 4 - if split { 15 * 4 } else { 0 };
+            assert_eq!(sat % (8 * nth), 0, "invalid ST4 saturation table");
+            m.sat_n = (sat / 8 / nth) as i32;
+            m.satindices = c.is(sat / 8);
+            m.satweights = c.fs(sat / 8);
+            m.dikcumul = c.i();
+            m.cumulw = c.fs(nspec * nspec);
+            if split {
+                m.sintailpar = c.fs(5);
+                m.capchnk = c.fs(10);
+                assert!(m.sintailpar[0] > 0.5, "non-tabulated ST4 tail is not implemented");
+            }
+            c.done("ST4");
+            if split {
+                let mut c = r.next();
+                m.read_stress(&mut c);
+                c.done("TAUT");
+                if m.ttauwshelter > 0. {
+                    let mut c = r.next();
+                    m.tauhft2 = c.fs(101 * 201 * 51);
+                    c.done("TAUHFT2");
+                }
+            }
 
+        }
         let mut c = r.next();
         (m.snlc1, m.lam, m.kdcon, m.kdmn) = (c.f(), c.f(), c.f(), c.f());
         (m.snls1, m.snls2, m.snls3) = (c.f(), c.f(), c.f());
@@ -793,9 +827,10 @@ impl ModDef {
             sdbc1: self.sdbc1,
             sdbc2: self.sdbc2,
             snl,
-            sds: self.sds4(flogrd),
-            sin: self.sin4(),
-            spr: self.spr4(),
+            st6: self.st6,
+            sds: if self.st6.enabled != 0 { Default::default() } else { self.sds4(flogrd) },
+            sin: if self.st6.enabled != 0 { Sin4Params { ww3_gpu: 1, ..Default::default() } } else { self.sin4() },
+            spr: if self.st6.enabled != 0 { Default::default() } else { self.spr4() },
             btopt: if self.sed_d50.is_empty() { SRCE_BT1 } else { ww3_kernels::srce::SRCE_BT4 },
             sbt4: ww3_kernels::sbt4::Sbt4Params {
                 ww3_gpu: self.is_ww3_gpu() as u32,
@@ -846,7 +881,8 @@ impl ModDef {
             fwtable: &self.fwtable,
             tauhft: &self.tauhft,
             tauhft2: &self.tauhft2,
-            taut: &self.taut,
+            // The source packages share one read-only binding. ST6 reads DSII instead of TAUT.
+            taut: if self.st6.enabled != 0 { &self.dsii } else { &self.taut },
             erftable: &self.erftable,
         }
     }

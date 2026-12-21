@@ -178,3 +178,5 @@ Faults 41 of 46 caught; the five that are not are an equivalent program (two), a
 ## Timing
 
 None. No timing without a device run (`AGENTS.md`).
+
+See [the ST6 model runs](W3SIN6.md#fork-model-runs) for the fork comparison.

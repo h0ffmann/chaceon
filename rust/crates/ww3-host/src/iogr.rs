@@ -183,51 +183,70 @@ pub fn write(m: &ModDef, path: &str) {
         o.fs(&bounds);
         o.end();
     }
+    if m.st6.enabled != 0 {
+        o.f(m.st6.drag);
+        o.end();
+    }
     if m.fld2.is_none() {
         o.fs(&[m.slnc1, m.fspm, m.fshf]);
         o.end();
     }
 
-    o.fs(&[m.zzwnd, m.aalpha, m.zz0max, m.bbeta, m.ssinthp, m.zzalp, m.ttauwshelter]);
-    o.i(m.sswellfpar);
-    o.fs(&m.sswellf);
-    o.fs(&[m.ssinbr, m.zz0rat]);
-    o.fs(&m.ssdsc);
-    o.i(m.ssdsiso);
-    o.fs(&[m.ssdsbr, m.ssdsbt]);
-    o.fs(&m.ssdsbm);
-    o.fs(&[m.ssdsp, m.ssdscos, m.ssdsdth, m.wwnmeanp, m.wwnmeanptail]);
-    o.fs(&[m.sstxftf, m.sstxftftail, m.sstxftwn, m.sstxftf, m.sstxftwn, m.ssdsbrf1, m.ssdsbrf2]);
-    o.i(m.ssdsbrfdf);
-    o.fs(&[m.ssdsbck, m.ssdsabk, m.ssdspbk, m.ssdsbint, m.ffxpm, m.ffxfm, m.ffxfa, m.ssdshck]);
-    let stress = |o: &mut Out| {
-        o.fs(&[m.delust, m.deltail, m.deltauw, m.delu, m.delalp]);
-        o.fs(&m.taut);
-        o.fs(&m.tauhft);
-    };
-    if !m.is_ww3_gpu() {
-        stress(&mut o);
-        o.fs(&m.tauhft2);
-    }
-    o.is(&m.iktab);
-    o.fs(&m.dcki);
-    o.fs(&m.qbi);
-    o.is(&m.satindices);
-    o.fs(&m.satweights);
-    o.i(m.dikcumul);
-    o.fs(&m.cumulw);
-    o.fs(&m.sintailpar);
-    o.fs(&m.capchnk);
-    o.end();
-    if m.is_ww3_gpu() {
-        stress(&mut o);
+    if m.st6.enabled != 0 {
+        let q = &m.st6;
+        o.f(q.input.sin6a0);
+        o.i(q.diss.sds6et);
+        o.fs(&[q.diss.sds6a1, q.diss.sds6a2]);
+        o.is(&[q.diss.sds6p1, q.diss.sds6p2]);
+        o.l(q.swell_on != 0);
+        o.f(q.swell.swl6b1);
+        o.i(q.swell.swl6cstb1);
+        o.fs(&[q.input.sin6ws, q.fc]);
+        o.fs(&q.chk);
+        o.l(q.cap != 0);
         o.end();
-        if m.ttauwshelter > 0. {
+    } else {
+        o.fs(&[m.zzwnd, m.aalpha, m.zz0max, m.bbeta, m.ssinthp, m.zzalp, m.ttauwshelter]);
+        o.i(m.sswellfpar);
+        o.fs(&m.sswellf);
+        o.fs(&[m.ssinbr, m.zz0rat]);
+        o.fs(&m.ssdsc);
+        o.i(m.ssdsiso);
+        o.fs(&[m.ssdsbr, m.ssdsbt]);
+        o.fs(&m.ssdsbm);
+        o.fs(&[m.ssdsp, m.ssdscos, m.ssdsdth, m.wwnmeanp, m.wwnmeanptail]);
+        o.fs(&[m.sstxftf, m.sstxftftail, m.sstxftwn, m.sstxftf, m.sstxftwn, m.ssdsbrf1, m.ssdsbrf2]);
+        o.i(m.ssdsbrfdf);
+        o.fs(&[m.ssdsbck, m.ssdsabk, m.ssdspbk, m.ssdsbint, m.ffxpm, m.ffxfm, m.ffxfa, m.ssdshck]);
+        let stress = |o: &mut Out| {
+            o.fs(&[m.delust, m.deltail, m.deltauw, m.delu, m.delalp]);
+            o.fs(&m.taut);
+            o.fs(&m.tauhft);
+        };
+        if !m.is_ww3_gpu() {
+            stress(&mut o);
             o.fs(&m.tauhft2);
-            o.end();
         }
-    }
+        o.is(&m.iktab);
+        o.fs(&m.dcki);
+        o.fs(&m.qbi);
+        o.is(&m.satindices);
+        o.fs(&m.satweights);
+        o.i(m.dikcumul);
+        o.fs(&m.cumulw);
+        o.fs(&m.sintailpar);
+        o.fs(&m.capchnk);
+        o.end();
+        if m.is_ww3_gpu() {
+            stress(&mut o);
+            o.end();
+            if m.ttauwshelter > 0. {
+                o.fs(&m.tauhft2);
+                o.end();
+            }
+        }
 
+    }
     o.fs(&[m.snlc1, m.lam, m.kdcon, m.kdmn, m.snls1, m.snls2, m.snls3]);
     o.is(&m.nl1_extra);
     o.end();

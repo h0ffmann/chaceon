@@ -210,3 +210,19 @@ The eleven that changed nothing:
 ## Timing
 
 None. There is no timing without a passed comparison on a device, and this ran on none.
+
+## Fork model runs
+
+(v) On x86 Linux the Rust source loop calls W3FLX4, W3SPR6, W3SIN6,
+W3SDS6 and W3SWL6 for WW3@c0eacbc4. W3SIN6 uses the fork's vector
+tanh, power and exponential operations on complete groups of four.
+The source loop retains whitecap fields that only ST4 initializes.
+The grid definition, initial and final restart, field output and point
+spectra matched with the following command.
+
+```sh
+CHACEON_SWITCH="$WW3_GPU/switches/switch_lab_st6" \
+  bash scripts/ww3_gpu_pair.sh "$WW3" "$ST6_BIN" default_20 default_2500 light_2500 storm_6
+```
+
+Device execution and performance of this combination remain unchecked ⚠.

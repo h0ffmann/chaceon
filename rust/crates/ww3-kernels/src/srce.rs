@@ -30,6 +30,7 @@ pub const SRCE_BT4: i32 = 4;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SrceParams {
+    pub st6: crate::st6::Params,
     pub fld2: crate::fld2::Params,
     pub tr1: u32,
     pub ice_model: u32,
@@ -194,6 +195,10 @@ pub fn work_small(p: &SrceParams) -> usize {
 /// Lengths per point of `w_snl`, `w_sds` and `iw_sds`.
 #[inline]
 pub fn work_lens(p: &SrceParams) -> (usize, usize, usize) {
+    if p.st6.enabled != 0 {
+        let n = crate::sin6::work_len(p.nk as usize, p.nspec as usize, p.st6.nk10 as usize);
+        return (snl1::work_len(&p.snl), n.max(2 * p.nspec as usize), 1);
+    }
     let (lw, li) = sds4::work_len(&p.sds);
     (snl1::work_len(&p.snl), lw.max(crate::fld2::work_len(p)), li)
 }
@@ -484,7 +489,7 @@ pub fn w3srce(
     let (mut tauwx, mut tauwy): (Real, Real) = (0., 0.);
     let (mut ustar, mut ustdir) = (pt.ustar, pt.ustdir);
     each!(i, 0, 3, {
-        w.whitecap[wo + i] = 0.;
+        if p.st6.enabled == 0 { w.whitecap[wo + i] = 0.; }
     });
     let (mut emean, mut fmean, mut fmean1, mut wnmean, mut amax): (Real, Real, Real, Real, Real) =
         (0., 0., 0., 0., 0.);
@@ -529,18 +534,33 @@ pub fn w3srce(
         };
     }
 
-    if it == 0 {
-        each!(is, 1, nspec, {
-            v!(llws, is) = 1;
-        });
-        ustar = if p.sin.ww3_gpu != 0 { 0. } else { 0.001 };
-        ustdir = 0.;
-    } else {
-        spr4!();
-        sin4!();
+    let st6 = &p.st6;
+    macro_rules! spr6 {
+        () => {{
+            let r = crate::spr6::w3spr6(&st6.means, t.sig, t.dden, t.taut, spec, cg1, wn1, w.w_small, so, ko, o_spr);
+            (emean, fmean, wnmean, amax) = (r.emean, r.fmean, r.wnmean, r.amax);
+        }};
     }
-    spr4!();
-    let tws = 1. / fmeanws;
+    let tws;
+    if st6.enabled != 0 {
+        spr6!();
+        let r = crate::flx4::w3flx4(&crate::flx4::Flx4In { zwnd:10., u10:u10abs, u10d:u10dir, flx4a0:st6.drag });
+        (ustar, ustdir, cd_unused, z0) = (r.ust, r.ustd, r.cd, r.z0);
+        tws = 0.;
+    } else {
+        if it == 0 {
+            each!(is, 1, nspec, {
+                v!(llws, is) = 1;
+            });
+            ustar = if p.sin.ww3_gpu != 0 { 0. } else { 0.001 };
+            ustdir = 0.;
+        } else {
+            spr4!();
+            sin4!();
+        }
+        spr4!();
+        tws = 1. / fmeanws;
+    }
     each!(is, 1, nspec, {
         v!(specinit, is) = sp!(is);
     });
@@ -549,6 +569,9 @@ pub fn w3srce(
     if p.sin.ww3_gpu == 0 { ustar = ustar.max(0.001); }
     let mut fhigh = ((p.ffxfm + fage) * fmean1.max(fmeanws)).max(p.ffxpm / ustar);
 
+    if st6.enabled != 0 {
+        fhigh = if st6.fxfm <= 0. { sg!(nk) } else { (st6.fxfm*fmean).max(st6.fxpm/ustar) };
+    }
     let mut hstot: Real;
     let mut phinl: Real = 0.;
     loop {
@@ -558,17 +581,45 @@ pub fn w3srce(
                 p, t.sig, t.ecos, t.esin, wn1, fhigh, ustar, u10dir, &mut *w.vsln, &mut *w.w_small, so, ko, o_ln,
             );
         }
-        sin4!();
+        if st6.enabled != 0 {
+            let q = crate::sin6::Sin6Point { uabs:u10abs, ustar, usdir:ustdir, cd:cd_unused, dair };
+            let mut result = [crate::sin6::Sin6Out::default()];
+            crate::sin6::w3sin6(&st6.input, t.sig2, t.dden2, t.ecos, t.esin, spec, cg1, w.wn2,
+                &q, w.vsin, w.vdin, w.w_sds, &mut result, so, ko, o_sds, 0);
+            let r = result[0];
+            (tauwx, tauwy, tauwax, tauway) = (r.tauwx, r.tauwy, r.tauwnx, r.tauwny);
+            let [base, low, cap, width] = st6.chk;
+            let min = if st6.cap == 0 { base } else {
+                low + 0.5 * (base-low) * (1.-crate::fork_math::tanh((u10abs-cap)/width, 1))
+            };
+            let ratio = sqrtf(tauwx*tauwx + tauwy*tauwy) / (ustar*ustar*crate::constants::DAIR);
+            charn = min / sqrtf(1. - ratio.min(0.99));
+        } else {
+            sin4!();
+        }
         w3snl1(
             &p.snl, t.sig, t.af11, t.pm, t.ic, &*spec, cg1, wnmean * depth, &mut *w.vsnl, &mut *w.vdnl,
             &mut *w.w_snl, so, ko, o_snl,
         );
-        let sq = Sds4Point { ustar, usdir: ustdir, depth, dair, dlwmean };
-        w3sds4(
-            &p.sds, t.sig, t.dden, t.ec2, t.es2, t.esc, t.ecos, t.esin, t.satindices, t.satweights, t.cumulw,
-            t.iktab, t.dcki, t.qbi, &*spec, wn1, cg1, &sq, &mut *w.vsds, &mut *w.vdds, &mut *w.brlambda,
-            &mut *w.whitecap, &mut *w.w_sds, &mut *w.iw_sds, so, ko, wo, o_sds, o_ids,
-        );
+        if st6.enabled != 0 {
+            crate::sds6::w3sds6(&st6.diss, t.sig2, t.taut, spec, cg1, wn1, w.vsds, w.vdds,
+                w.w_sds, so, ko, o_sds);
+            if st6.swell_on != 0 {
+                // Store the separate swell terms until the ordered source addition.
+                crate::swl6::w3swl6(&st6.swell, &t.sig[1..], t.dden, spec, cg1, wn1, w.vsbt, w.vdbt, so, ko);
+                each!(is, 1, nspec, {
+                    w.w_sds[ix!(o_sds, is)] = v!(vsbt, is);
+                    w.w_sds[ix!(o_sds + nspec as usize, is)] = v!(vdbt, is);
+                });
+            }
+        } else {
+            let sq = Sds4Point { ustar, usdir: ustdir, depth, dair, dlwmean };
+            w3sds4(
+                &p.sds, t.sig, t.dden, t.ec2, t.es2, t.esc, t.ecos, t.esin, t.satindices, t.satweights, t.cumulw,
+                t.iktab, t.dcki, t.qbi, &*spec, wn1, cg1, &sq, &mut *w.vsds, &mut *w.vdds, &mut *w.brlambda,
+                &mut *w.whitecap, &mut *w.w_sds, &mut *w.iw_sds, so, ko, wo, o_sds, o_ids,
+            );
+        }
         if p.tr1 != 0 {
             crate::str1::w3str1(p, t, spec, cg1, wn1, depth, so, ko, w.w_sds, o_sds);
         }
@@ -608,7 +659,7 @@ pub fn w3srce(
         each!(is, 1, nspech, {
             v!(vs, is) = v!(vsln, is) + v!(vsin, is) + v!(vsnl, is) + v!(vsds, is) + v!(vsbt, is);
             v!(vd, is) = v!(vdin, is) + v!(vdnl, is) + v!(vdds, is) + v!(vdbt, is);
-            if p.tr1 != 0 {
+            if p.tr1 != 0 || st6.swell_on != 0 {
                 v!(vs, is) += w.w_sds[ix!(o_sds, is)];
                 v!(vd, is) += w.w_sds[ix!(o_sds + nspec as usize, is)];
             }
@@ -677,12 +728,17 @@ pub fn w3srce(
         tauwnx = tauwnx + tauwax * drat * dt;
         tauwny = tauwny + tauway * drat * dt;
 
-        spr4!();
-        let fage = p.ffxfa * crate::fork_math::tanh(0.3 * u10abs * fmeanws * TPI / GRAV, p.sin.ww3_gpu);
-        let fh1 = (p.ffxfm + fage) * fmean1;
-        if p.sin.ww3_gpu == 0 { ustar = ustar.max(0.001); }
-        let fh2 = p.ffxpm / ustar;
-        fhigh = sg!(nk).min(fh1.max(fh2));
+        if st6.enabled != 0 {
+            spr6!();
+            fhigh = if st6.fxfm <= 0. { sg!(nk) } else { sg!(nk).min((st6.fxfm*fmean).max(st6.fxpm/ustar)) };
+        } else {
+            spr4!();
+            let fage = p.ffxfa * crate::fork_math::tanh(0.3 * u10abs * fmeanws * TPI / GRAV, p.sin.ww3_gpu);
+            let fh1 = (p.ffxfm + fage) * fmean1;
+            if p.sin.ww3_gpu == 0 { ustar = ustar.max(0.001); }
+            let fh2 = p.ffxpm / ustar;
+            fhigh = sg!(nk).min(fh1.max(fh2));
+        }
         let nkh = nkh1.min((p.facti2 + p.facti1 * logf(fhigh.max(1.0e-7))) as i32).max(2);
 
         if dttot >= 0.9999 * dtg {
@@ -717,7 +773,7 @@ pub fn w3srce(
             });
         });
 
-        sin4!();
+        if st6.enabled == 0 { sin4!(); }
         if srce_call == SRCE_IMP_POST {
             break;
         }

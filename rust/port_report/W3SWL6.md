@@ -147,3 +147,5 @@ Input faults (`SWL6_FAULT=`) move one input by one ULP over `default`.
 ## Timing
 
 None. No timing without a device run (`AGENTS.md`).
+
+See [the ST6 model runs](W3SIN6.md#fork-model-runs) for the fork comparison.
