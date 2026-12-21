@@ -12,7 +12,7 @@
 use crate::constants::{GRAV, SED_SG, TPI};
 use crate::real::Real;
 use crate::sin4::SIZEFWTABLE;
-use ww3_libm::{erff, expf, log10f, powf, sinhf, sqrtf};
+use ww3_libm::{erff, expf, powf, sinhf, sqrtf};
 
 /// `SIZEERFTABLE`, `w3sbt4md.F90:108`. `ERFTABLE` is `(0:SIZEERFTABLE)`.
 pub const SIZEERFTABLE: i32 = 300;
@@ -51,6 +51,7 @@ pub fn tabu_erf(t: &mut [Real]) {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sbt4Params {
+    pub ww3_gpu: u32,
     pub nk: i32,
     pub nth: i32,
     /// `SBTCX(1:10)`; `[0]` is `SBTCX(1)`.
@@ -153,7 +154,13 @@ pub fn w3sbt4(
                     eby = eby + a[is] * t.esin[ith];
                     ith += 1;
                 }
-                let sh = sinhf(wn[k_off + ik] * dsub);
+                let z = wn[k_off + ik] * dsub;
+                let sh = if p.ww3_gpu != 0 {
+                    let e = ww3_libm::expm1(z as f64);
+                    (0.5 * (e + e / (1. + e))) as f32
+                } else {
+                    sinhf(z)
+                };
                 let cbeta = 0.5 * (sig * sig) / (GRAV * (sh * sh));
                 w[w_off + ik] = cbeta;
                 let factor = (t.dden[ik] / cg[k_off + ik]) * 2. * cbeta * GRAV;
@@ -253,7 +260,7 @@ pub fn w3sbt4(
 /// The `FWTABLE` lookup of `w3sbt4md.F90:478-482` and `:550-554`, at `AORB/roughness = ratio`.
 #[inline]
 fn fw_of(p: &Sbt4Params, t: &Sbt4Tables, ratio: Real) -> Real {
-    let xi = ((log10f(ratio.max(0.3)) - ABMIN) / p.delab).max(1.);
+    let xi = ((crate::fork_math::log10(ratio.max(0.3), p.ww3_gpu) - ABMIN) / p.delab).max(1.);
     let ind = (SIZEFWTABLE - 1).min(xi as i32);
     let deli1 = (1. as Real).min(xi - ind as Real);
     let deli2 = 1. - deli1;

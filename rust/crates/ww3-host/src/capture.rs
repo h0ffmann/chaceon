@@ -563,7 +563,7 @@ impl Sbt4Capture {
         let mut sx = [0.0f32; 10];
         sx.copy_from_slice(&sbtcx[..10]);
         let delxerf = calls.first().map_or(0., |c| c.delxerf);
-        let params = ww3_kernels::sbt4::Sbt4Params { nk, nth, sbtcx: sx, delab, delxerf };
+        let params = ww3_kernels::sbt4::Sbt4Params { ww3_gpu: 0, nk, nth, sbtcx: sx, delab, delxerf };
         Sbt4Capture { params, sig, dden, ecos, esin, fwtable, calls }
     }
 }

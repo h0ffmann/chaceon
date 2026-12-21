@@ -217,7 +217,13 @@ pub fn write(m: &ModDef, path: &str) {
     o.is(&m.nl1_extra);
     o.end();
 
-    o.f(m.sbtc1);
+    if m.fnames[3] == "SHOWEX" {
+        o.fs(&m.sbtcx);
+        o.fs(&m.sed_d50);
+        o.fs(&m.sed_psic);
+    } else {
+        o.f(m.sbtc1);
+    }
     o.end();
 
     o.fs(&[m.sdbc1, m.sdbc2]);

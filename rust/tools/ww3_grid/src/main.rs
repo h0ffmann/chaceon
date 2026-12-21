@@ -9,6 +9,10 @@ fn main() {
     if first == "--roundtrip" {
         let (src, dst) = (args.next().expect("mod_def.ww3 to read"), args.next().expect("file to write"));
         ww3_host::iogr::write(&ww3_host::moddef::ModDef::read(&src), &dst);
+    } else if first == "--switch" {
+        let path = args.next().expect("WW3 switch file");
+        let switches = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        ww3_host::gridpre::run_switch(&args.next().expect("case directory"), &switches);
     } else if first == "--ww3-gpu" {
         ww3_host::gridpre::run_for_grid(&args.next().expect("case directory"), true);
     } else {

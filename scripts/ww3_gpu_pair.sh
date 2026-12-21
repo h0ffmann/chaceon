@@ -5,6 +5,14 @@ set -euo pipefail
 src=$(realpath "${1:?WW3 source directory}")
 bin=$(realpath "${2:?ww3-gpu executable directory}")
 shift 2
+grid_args=(--ww3-gpu)
+if [[ -n ${CHACEON_SWITCH:-} ]]; then
+    grid_args=(--switch "$(realpath "$CHACEON_SWITCH")")
+fi
+launcher=()
+if [[ -n ${CHACEON_RANKS:-} ]]; then
+    launcher=(mpirun -n "$CHACEON_RANKS")
+fi
 cd "$(dirname "$0")/.."
 base=$PWD
 b=$base/rust/target/release
@@ -73,14 +81,18 @@ for tag in "$@"; do
             else
                 run() { "$b/ww3_$1" "${@:2}" "$PWD" >"$1.log" 2>&1; }
             fi
-            run grid --ww3-gpu
+            run grid "${grid_args[@]}"
             if [[ -f ww3_prep.inp ]]; then run prep; fi
             if [[ $tag == leg2 ]]; then
                 cp "$root/leg1/$side/restart001.ww3" restart.ww3
             else
                 run strt
             fi
-            run shel
+            if [[ $side == ref ]]; then
+                "${launcher[@]}" "$bin/ww3_shel" >shel.log 2>&1
+            else
+                "${launcher[@]}" "$b/ww3_shel" "$PWD" >shel.log 2>&1
+            fi
         )
     done
     for file in mod_def restart restart001 out_grd current out_pnt track_o; do

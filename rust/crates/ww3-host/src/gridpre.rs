@@ -150,7 +150,21 @@ pub fn run(dir: &str) {
 }
 
 pub fn run_for_grid(dir: &str, fork: bool) {
-    let (m, reached) = build_for_grid(dir, fork);
+    write_grid(dir, fork, false);
+}
+
+pub fn run_switch(dir: &str, switches: &str) {
+    let keys: Vec<_> = switches.split_whitespace().collect();
+    let has = |k| keys.contains(&k);
+    for key in ["PR3", "UQ", "FLX0", "LN1", "ST4", "STAB0", "NL1", "DB1", "TR0", "BS0", "IC0", "IS0", "REF0"] {
+        if !has(key) { refuse(&format!("switch file without {key}")); }
+    }
+    if has("BT1") == has("BT4") { refuse("expected one of BT1 and BT4"); }
+    write_grid(dir, true, has("BT4"));
+}
+
+fn write_grid(dir: &str, fork: bool, bt4: bool) {
+    let (m, reached) = build_for_grid(dir, fork, bt4);
     let path = format!("{dir}/mod_def.ww3");
     iogr::write(&m, &path);
     let sea = m.nsea;
@@ -170,10 +184,10 @@ pub fn run_for_grid(dir: &str, fork: bool) {
 /// `ww3_grid.nml` and what it names, as `W3GRID` turns them into the model definition.
 /// The second value lists the branches this run took, for the port report.
 pub fn build(dir: &str) -> (ModDef, Vec<String>) {
-    build_for_grid(dir, false)
+    build_for_grid(dir, false, false)
 }
 
-fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
+fn build_for_grid(dir: &str, fork: bool, bt4: bool) -> (ModDef, Vec<String>) {
     let mut reached: Vec<String> = Vec::new();
     let nml_path = format!("{dir}/ww3_grid.nml");
     if !std::path::Path::new(&nml_path).exists() {
@@ -252,7 +266,7 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         "Cavaleri and M.-R. (1982)",
         "Ardhuin et al. (2009+)",
         "Discrete Interaction Approx.",
-        "JONSWAP",
+        if bt4 { "SHOWEX" } else { "JONSWAP" },
         "Battjes and Janssen (1978)",
         "Not defined",
         "Not defined",
@@ -528,10 +542,22 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.ssdshck = v.r("SDSHCK");
     let (wnmeanp, wnmeanptail) = (v.r("WNMEANP"), v.r("WNMEANPTAIL"));
 
-    // SBT1, SDB1
-    let mut v = Vars::new(vec![r("GAMMA", -0.067)]);
-    readnl("SBT1", &mut v);
-    m.sbtc1 = 2. * v.r("GAMMA") / GRAV;
+    // WW3@c0eacbc4 w3gridmd.F90:2357-2377,5697-5709.
+    let mut grain = 0.;
+    if bt4 {
+        let mut v = Vars::new(vec![("SEDMAPD50", Val::L(false)), r("SED_D50_UNIFORM", 2e-4),
+            r("RIPFAC1", 0.4), r("RIPFAC2", -2.5), r("RIPFAC3", 1.2), r("RIPFAC4", 0.05),
+            r("SIGDEPTH", 0.05), r("BOTROUGHMIN", 0.01), r("BOTROUGHFAC", 1.)]);
+        readnl("SBT4", &mut v);
+        if v.l("SEDMAPD50") { refuse("mapped sediment grain size"); }
+        grain = v.r("SED_D50_UNIFORM").max(1e-5);
+        m.sbtcx = [v.r("RIPFAC1"), v.r("RIPFAC2"), v.r("RIPFAC3"), v.r("RIPFAC4"),
+            v.r("SIGDEPTH"), v.r("BOTROUGHMIN"), v.r("BOTROUGHFAC"), 0., 0., 0.];
+    } else {
+        let mut v = Vars::new(vec![r("GAMMA", -0.067)]);
+        readnl("SBT1", &mut v);
+        m.sbtc1 = 2. * v.r("GAMMA") / GRAV;
+    }
     let mut v = Vars::new(vec![r("BJALFA", 1.), r("BJGAM", 0.73), ("BJFLAG", Val::L(true))]);
     readnl("SDB1", &mut v);
     m.sdbc1 = fmax(0., v.r("BJALFA"));
@@ -1165,6 +1191,17 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.nbi = tmpsta.iter().filter(|s| **s == 2).count() as i32;
     m.flbpi = m.nbi > 0;
     m.nsea = nsea as i32;
+    if bt4 {
+        use ww3_kernels::constants::{NU_WATER, SED_SG};
+        let dstar = (GRAV * (SED_SG - 1.) / (NU_WATER * NU_WATER)).powf(0.333333) * grain;
+        let psic = 0.3 / (1. + 1.2 * dstar) + 0.055 * (1. - ww3_libm::expf(-0.02 * dstar));
+        m.sed_d50 = vec![grain; nsea + 1];
+        m.sed_psic = vec![psic; nsea + 1];
+        if nsea == nx * ny {
+            m.sed_d50[0] = 0.;
+            m.sed_psic[0] = 0.;
+        }
+    }
     m.nth = nth;
     m.nk = nk;
     let ffacberg = facberg;

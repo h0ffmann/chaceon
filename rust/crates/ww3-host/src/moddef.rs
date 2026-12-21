@@ -292,6 +292,10 @@ pub struct ModDef {
     pub snls2: f32,
     pub snls3: f32,
     pub sbtc1: f32,
+    pub sbtcx: [f32; 10],
+    pub sed_d50: Vec<f32>,
+    pub sed_psic: Vec<f32>,
+    pub erftable: Vec<f32>,
     pub sdbc1: f32,
     pub sdbc2: f32,
     pub fdonly: bool,
@@ -583,8 +587,34 @@ impl ModDef {
         c.done("SNLC1");
 
         let mut c = r.next();
-        m.sbtc1 = c.f();
-        c.done("SBTC1");
+        if m.fnames[3] == "SHOWEX" {
+            m.sbtcx.copy_from_slice(&c.fs(10));
+            m.sed_d50 = c.fs(nsea + 1);
+            m.sed_psic = c.fs(nsea + 1);
+            c.done("SBTCX");
+            m.erftable = vec![0.; 301];
+            if m.is_ww3_gpu() {
+                // WW3@c0eacbc4 w3sbt4md.F90:300-308. Round erf to binary32
+                // before forming the probability. The positive series for |x| <= 4
+                // avoids cancellation at the ends of the table.
+                for (i, entry) in m.erftable.iter_mut().enumerate() {
+                    let x = (-4. + i as f32 * ww3_kernels::sbt4::delxerf()) as f64;
+                    let (mut term, mut sum) = (1., 1.);
+                    for n in 1.. {
+                        term *= 2. * x * x / (2 * n + 1) as f64;
+                        if sum + term == sum { break; }
+                        sum += term;
+                    }
+                    let erf = (std::f64::consts::FRAC_2_SQRT_PI * x * (-x * x).exp() * sum) as f32;
+                    *entry = (1. + erf) / 2.;
+                }
+            } else {
+                ww3_kernels::sbt4::tabu_erf(&mut m.erftable);
+            }
+        } else {
+            m.sbtc1 = c.f();
+            c.done("SBTC1");
+        }
 
         let mut c = r.next();
         (m.sdbc1, m.sdbc2) = (c.f(), c.f());
@@ -734,8 +764,12 @@ impl ModDef {
             sds: self.sds4(flogrd),
             sin: self.sin4(),
             spr: self.spr4(),
-            // mod_def.ww3 is read for switch_chaceon_shrd's layout only, so BT1.
-            btopt: SRCE_BT1,
+            btopt: if self.sed_d50.is_empty() { SRCE_BT1 } else { ww3_kernels::srce::SRCE_BT4 },
+            sbt4: ww3_kernels::sbt4::Sbt4Params {
+                ww3_gpu: self.is_ww3_gpu() as u32,
+                nk: self.nk, nth: self.nth, sbtcx: self.sbtcx, delab: self.delab,
+                delxerf: ww3_kernels::sbt4::delxerf(),
+            },
             ..Default::default()
         };
         p.icescales.copy_from_slice(&self.icescales);
@@ -766,7 +800,7 @@ impl ModDef {
             tauhft: &self.tauhft,
             tauhft2: &self.tauhft2,
             taut: &self.taut,
-            erftable: &[],
+            erftable: &self.erftable,
         }
     }
 }
