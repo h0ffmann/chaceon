@@ -11,7 +11,7 @@
 
 use crate::gridio::{self, Group, ListFile};
 use crate::gridsru;
-use crate::insin4::{Insin4Input, insin4, tabu_fw, tabu_stress, tabu_tauhf, tabu_tauhf2};
+use crate::insin4::{Insin4Input, insin4, tabu_fw, tabu_stress, tabu_tauhf, tabu_tauhf2_for_grid};
 use crate::iogr;
 use crate::moddef::{ModDef, NDTAB, NKD, NKHS};
 use std::collections::HashMap;
@@ -146,7 +146,11 @@ fn refuse(what: &str) -> ! {
 }
 
 pub fn run(dir: &str) {
-    let (m, reached) = build(dir);
+    run_for_grid(dir, false);
+}
+
+pub fn run_for_grid(dir: &str, fork: bool) {
+    let (m, reached) = build_for_grid(dir, fork);
     let path = format!("{dir}/mod_def.ww3");
     iogr::write(&m, &path);
     let sea = m.nsea;
@@ -166,6 +170,10 @@ pub fn run(dir: &str) {
 /// `ww3_grid.nml` and what it names, as `W3GRID` turns them into the model definition.
 /// The second value lists the branches this run took, for the port report.
 pub fn build(dir: &str) -> (ModDef, Vec<String>) {
+    build_for_grid(dir, false)
+}
+
+fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     let mut reached: Vec<String> = Vec::new();
     let nml_path = format!("{dir}/ww3_grid.nml");
     if !std::path::Path::new(&nml_path).exists() {
@@ -238,7 +246,7 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
 
     let mut m = ModDef::default();
     m.idstr = "WAVEWATCH III MODEL DEFINITION FILE".into();
-    m.vergrd = "2021-08-06".into();
+    m.vergrd = if fork { "2024-11-25" } else { "2021-08-06" }.into();
     // TNAME0..6, TNAMEP, TNAMEG, TNAMEF, TNAMEI of W3IOGR for this switch: LN1 ST4 NL1 BT1 DB1, PR3 UQ.
     m.fnames = [
         "Cavaleri and M.-R. (1982)",
@@ -367,7 +375,18 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
         r("ZALP", 0.006),
         r("SINBR", 0.),
     ]);
+    // WW3@5123f40d model/src/w3gridmd.F90:1745-1755,1843-1852.
+    if fork {
+        v.0.extend([("SINTABLE", Val::I(1)), r("SINTAIL1", 0.), r("SINTAIL2", 0.),
+            ("TAUWBUG", Val::I(1)), r("VISCSTRESS", 0.), r("CAPCHA", 0.),
+            r("CHAMIN", 0.0001), r("CHA0", v.r("ALPHA0")), r("UCAP", 30.), r("SIGMAUCAP", 10.)]);
+    }
     readnl("SIN4", &mut v);
+    if fork {
+        m.sintailpar = vec![v.i("SINTABLE") as Real, v.r("SINTAIL1"), v.r("SINTAIL2"), v.i("TAUWBUG") as Real, v.r("VISCSTRESS")];
+        m.capchnk = vec![v.r("CAPCHA"), v.r("CHAMIN"), v.r("CHA0"), v.r("UCAP"), v.r("SIGMAUCAP"), 0., 0., 0., 0., 0.];
+        if m.sintailpar[0] != 1. { panic!("non-tabulated SIN4 tail is not implemented"); }
+    }
     m.zzwnd = v.r("ZWND");
     m.aalpha = v.r("ALPHA0");
     m.bbeta = v.r("BETAMAX");
@@ -390,7 +409,18 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
         r("SNLCS2", 0.833),
         r("SNLCS3", -1.25),
     ]);
+    // The fork reads TAILNL before assigning FACHF (w3gridmd.F90:1901,1937).
+    if fork {
+        v.0.extend([("IQTYPE", Val::I(1)), r("TAILNL", -0.), ("GQMNF1", Val::I(14)),
+            ("GQMNT1", Val::I(8)), ("GQMNQ_OM2", Val::I(8)), r("GQMTHRSAT", 0.),
+            r("GQMTHRCOU", 0.015), r("GQAMP1", 1.), r("GQAMP2", 0.002), r("GQAMP3", 1.), r("GQAMP4", 1.)]);
+    }
     readnl("SNL1", &mut v);
+    if fork {
+        let word = |name: &str| v.r(name).to_bits() as i32;
+        m.nl1_extra = vec![v.i("IQTYPE"), word("TAILNL"), v.i("GQMNF1"), v.i("GQMNT1"), v.i("GQMNQ_OM2"),
+            word("GQMTHRSAT"), word("GQMTHRCOU"), word("GQAMP1"), word("GQAMP2"), word("GQAMP3"), word("GQAMP4")];
+    }
     m.snlc1 = v.r("NLPROP") / fold_pow(GRAV, 4);
     m.lam = v.r("LAMBDA");
     m.kdcon = v.r("KDCONV");
@@ -446,6 +476,7 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
         r("SDSMWPOW", 1.),
         r("SDKOF", 3.),
     ]);
+    if fork { v.0.insert("CUMSIGP", Val::R(0.)); }
     readnl("SDS4", &mut v);
     // SDSL and SPMSS are not in the namelist, so a user value for them is an error in the Fortran too.
     for k in ["SDSL", "SPMSS"] {
@@ -465,7 +496,7 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
         v.r("SDSL"),
         v.r("SDSSTRAINA") * nth as Real / 360.,
         v.r("SDSSTRAIN2"),
-        v.r("SDSBT"),
+        if fork { v.r("CUMSIGP") } else { v.r("SDSBT") },
         v.r("SDSMWD"),
         v.r("SPMSS"),
         v.r("SDSMWPOW"),
@@ -647,7 +678,12 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
         r("PTFC", 0.1),
         r("BTBET", 1.2),
     ]);
+    if fork { v.0.extend([("ICNUMERICS", Val::L(false)), r("RWNDC", 1.)]); }
     readnl("MISC", &mut v);
+    if fork {
+        m.ic_numerics = Some(v.l("ICNUMERICS"));
+        m.rwindc = Some(v.r("RWNDC"));
+    }
     let mut flagtr = v.i("FLAGTR");
     if !(0..=6).contains(&flagtr) {
         flagtr = 0;
@@ -1350,7 +1386,7 @@ pub fn build(dir: &str) -> (ModDef, Vec<String>) {
     m.delust = delust;
     m.delalp = delalp;
     if m.ttauwshelter > 0. {
-        let (deltail, t1, t2) = tabu_tauhf2(sigmax, m.aalpha, m.bbeta, m.zzalp, delust, delalp);
+        let (deltail, t1, t2) = tabu_tauhf2_for_grid(sigmax, m.aalpha, m.bbeta, m.zzalp, delust, delalp, fork);
         m.deltail = deltail;
         m.tauhft = t1;
         m.tauhft2 = t2;

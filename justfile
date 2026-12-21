@@ -150,6 +150,10 @@ spirv-libm inputs="2000000":
 ptx:
     bash scripts/ptx.sh
 
+# Build locally with the installed x86-64 CUDA toolkit. Does not run on the GPU.
+ptx-native:
+    bash scripts/ptx_native.sh
+
 # Lines per batch and routines per status
 port-status:
     bash scripts/port_status.sh

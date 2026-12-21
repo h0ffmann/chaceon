@@ -7,6 +7,9 @@ C++ written with Kokkos, a C++ library that compiles one source for CPU threads 
 GPUs (CUDA). This page compares what each one covers and how far each claim is checked. It is a survey, not
 a plan: nothing here was run for it.
 
+The [December comparison](log/2026-12-21-ww3-gpu.md) records the subsequent
+supervised RTX 4090 runs. The tables below describe the November pins.
+
 ## Sources
 
 | Side | Read at | Ledger |

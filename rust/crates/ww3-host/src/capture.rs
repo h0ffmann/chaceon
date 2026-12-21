@@ -353,6 +353,7 @@ impl Spr4Capture {
         let i = r.ints(3);
         let f = r.reals(10);
         let params = Spr4Params {
+            ww3_gpu: 0,
             nk: i[0],
             nth: i[1],
             nspec: i[2],

@@ -149,6 +149,13 @@ pub fn tabu_tauhf2(
     delust: Real,
     delalp: Real,
 ) -> (Real, Vec<Real>, Vec<Real>) {
+    tabu_tauhf2_for_grid(sigmax, aalpha, bbeta, zzalp, delust, delalp, false)
+}
+
+// WW3@5123f40d model/src/w3src4md.F90:1787-1798 uses zero as the stress floor.
+pub(crate) fn tabu_tauhf2_for_grid(
+    sigmax: Real, aalpha: Real, bbeta: Real, zzalp: Real, delust: Real, delalp: Real, fork: bool,
+) -> (Real, Vec<Real>, Vec<Real>) {
     let alpham = 20. * aalpha;
     let deltail = alpham / ILEVTAIL as Real;
     let const1 = bbeta / p2(KAPPA);
@@ -189,7 +196,7 @@ pub fn tabu_tauhf2(
                     let zbeta = const1 * zmu * p4(zlog);
                     sum2 = sum2 + wj * zbeta * p2(ust / ust0) / y * dely;
                     tauw = tauw - wj * p2(ust) * zbeta * levtail / y * dely;
-                    ust = sqrtf(tauw.max(0.0001));
+                    ust = sqrtf(tauw.max(if fork { 0. } else { 0.0001 }));
                 }
                 t1[(k + l * n1) as usize] = sum1;
                 t2[(k + l * n1 + i * n1 * n2) as usize] = sum2;

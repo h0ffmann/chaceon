@@ -187,6 +187,13 @@ pub struct ModDef {
     pub mapwn: Vec<i32>,
     pub noswll: i32,
     pub btbeta: f32,
+    /// WW3@5123f40d model/src/w3iogrmd.F90:923. Absent at MetOcean 92e2cf66.
+    pub ic_numerics: Option<bool>,
+    pub rwindc: Option<f32>,
+    /// WW3@5123f40d model/src/w3iogrmd.F90:1540-1581, :1649-1651.
+    pub sintailpar: Vec<f32>,
+    pub capchnk: Vec<f32>,
+    pub nl1_extra: Vec<i32>,
     pub stexu: f32,
     pub steyu: f32,
     pub stedu: f32,
@@ -297,6 +304,15 @@ pub const NKD: usize = 1300;
 pub const NDTAB: usize = 2000;
 
 impl ModDef {
+    /// WW3@5123f40d model/src/w3iogrmd.F90:91. The two grids have different
+    /// ST4 records, restart dates and gridded output field counts.
+    pub fn is_ww3_gpu(&self) -> bool {
+        let fork = self.vergrd == "2024-11-25";
+        assert!(!fork || ww3_kernels::mvec::AVAILABLE,
+            "rebuild with CHACEON_LIBMVEC pointing to ww3-gpu's x86-64 glibc 2.44 libmvec.so.1");
+        fork
+    }
+
     pub fn read(path: &str) -> Self {
         let mut r = Records::open(path);
         let mut m = ModDef::default();
@@ -399,6 +415,9 @@ impl ModDef {
         // The reader names these in another order than the writer; the file holds the writer's.
         (m.iicehdisp, m.iiceddisp, m.iicefdisp) = (c.f(), c.f(), c.f());
         m.btbeta = c.f();
+        if m.is_ww3_gpu() {
+            m.ic_numerics = Some(c.i() != 0);
+        }
         m.aaircmin = c.f();
         m.aairgb = c.f();
         c.done("DTCFL");
@@ -475,6 +494,10 @@ impl ModDef {
         c.done("FACP");
 
         let mut c = r.next();
+        if c.len() == 4 {
+            m.rwindc = Some(c.f());
+            c = r.next();
+        }
         (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
         c.done("SLNC1");
 
@@ -516,30 +539,47 @@ impl ModDef {
         m.ffxfm = c.f();
         m.ffxfa = c.f();
         m.ssdshck = c.f();
-        m.delust = c.f();
-        m.deltail = c.f();
-        m.deltauw = c.f();
-        m.delu = c.f();
-        m.delalp = c.f();
-        m.taut = c.fs(201 * 201);
-        m.tauhft = c.fs(101 * 201);
-        m.tauhft2 = c.fs(101 * 201 * 51);
+        let split = m.is_ww3_gpu();
+        if !split {
+            m.read_stress(&mut c);
+            m.tauhft2 = c.fs(101 * 201 * 51);
+        }
         m.iktab = c.is(nk * NDTAB);
         m.dcki = c.fs(NKHS * NKD);
         m.qbi = c.fs(NKHS * NKD);
         // SATINDICES and SATWEIGHTS are (NTH-1, NTH) here, read from what is left of the record.
         let left = c.len() - c.p;
-        let sat = left - 4 - nspec * nspec * 4;
+        let sat = left - 4 - nspec * nspec * 4 - if split { 15 * 4 } else { 0 };
+        assert_eq!(sat % (8 * nth), 0, "invalid ST4 saturation table");
         m.sat_n = (sat / 8 / nth) as i32;
         m.satindices = c.is(sat / 8);
         m.satweights = c.fs(sat / 8);
         m.dikcumul = c.i();
         m.cumulw = c.fs(nspec * nspec);
+        if split {
+            m.sintailpar = c.fs(5);
+            m.capchnk = c.fs(10);
+            assert!(m.sintailpar[0] > 0.5, "non-tabulated ST4 tail is not implemented");
+        }
         c.done("ST4");
+        if split {
+            let mut c = r.next();
+            m.read_stress(&mut c);
+            c.done("TAUT");
+            if m.ttauwshelter > 0. {
+                let mut c = r.next();
+                m.tauhft2 = c.fs(101 * 201 * 51);
+                c.done("TAUHFT2");
+            }
+        }
 
         let mut c = r.next();
         (m.snlc1, m.lam, m.kdcon, m.kdmn) = (c.f(), c.f(), c.f(), c.f());
         (m.snls1, m.snls2, m.snls3) = (c.f(), c.f(), c.f());
+        if split {
+            // Preserve mixed integer and real fields as raw words.
+            m.nl1_extra = c.is(11);
+        }
         c.done("SNLC1");
 
         let mut c = r.next();
@@ -554,6 +594,16 @@ impl ModDef {
         (m.wdcg, m.wdth) = (c.f(), c.f());
         c.done("WDCG");
         m
+    }
+
+    fn read_stress(&mut self, c: &mut Rec<'_>) {
+        self.delust = c.f();
+        self.deltail = c.f();
+        self.deltauw = c.f();
+        self.delu = c.f();
+        self.delalp = c.f();
+        self.taut = c.fs(201 * 201);
+        self.tauhft = c.fs(101 * 201);
     }
 
     pub fn snl1(&self) -> Snl1Tables {
@@ -576,6 +626,7 @@ impl ModDef {
     /// `flogrd` is `(FLOGRD(5,7), FLOGRD(5,8))`, which come from the run, not from this file.
     pub fn sds4(&self, flogrd: (bool, bool)) -> Sds4Params {
         let mut p = Sds4Params {
+            ww3_gpu: self.is_ww3_gpu() as u32,
             nk: self.nk,
             nth: self.nth,
             nspec: self.nk * self.nth,
@@ -605,6 +656,7 @@ impl ModDef {
 
     pub fn sin4(&self) -> Sin4Params {
         let mut p = Sin4Params {
+            ww3_gpu: self.is_ww3_gpu() as u32,
             nk: self.nk,
             nth: self.nth,
             nspec: self.nk * self.nth,
@@ -628,6 +680,7 @@ impl ModDef {
 
     pub fn spr4(&self) -> Spr4Params {
         Spr4Params {
+            ww3_gpu: self.is_ww3_gpu() as u32,
             nk: self.nk,
             nth: self.nth,
             nspec: self.nk * self.nth,

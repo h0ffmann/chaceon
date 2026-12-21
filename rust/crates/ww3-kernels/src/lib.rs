@@ -35,3 +35,7 @@ pub mod swl6;
 pub mod sds2;
 pub mod spr6;
 pub mod flx3;
+pub mod mvec;
+#[cfg(ww3_mvec)]
+mod mvec_tables;
+pub mod fork_math;

@@ -238,8 +238,8 @@ impl Grd {
             sink.put(&format!("\n *** WAVEWATCH III ERROR IN W3IOGO :\n     ILLEGAL VEROGR, READ : {}\n                   CHECK : {}\n\n", ff::a(10, &vertst), VEROGR));
             sink.exit(21)
         }
-        if mogrp as usize != NOGRP || mgrpp as usize != NGRPP {
-            sink.put(&format!("\n *** WAVEWATCH III ERROR IN W3IOGO :\n     DIFFERENT NUMBER OF FIELDS, FILE :{:>8}{:>8}\n                              PROGRAM :{:>8}{:>8}\n\n", mogrp, mgrpp, NOGRP, NGRPP));
+        if mogrp as usize != NOGRP || mgrpp as usize != crate::iogo::output_columns(m) {
+            sink.put(&format!("\n *** WAVEWATCH III ERROR IN W3IOGO :\n     DIFFERENT NUMBER OF FIELDS, FILE :{:>8}{:>8}\n                              PROGRAM :{:>8}{:>8}\n\n", mogrp, mgrpp, NOGRP, crate::iogo::output_columns(m)));
             sink.exit(22)
         }
         if tname != m.gname {
@@ -257,7 +257,7 @@ impl Grd {
     fn read(&mut self, m: &ModDef, sink: &mut Sink) -> bool {
         let Some(mut c) = self.rec.try_next() else { return false };
         self.time = [c.i(), c.i()];
-        self.flogrd = (0..NOGRP * NGRPP).map(|_| c.i() != 0).collect();
+        for f in &mut self.flogrd[..NOGRP * crate::iogo::output_columns(m)] { *f = c.i() != 0; }
         c.done("W3IOGO time");
         let (nx, ny, nsea) = (m.nx as usize, m.ny as usize, m.nsea as usize);
         let mut c = self.rec.next();

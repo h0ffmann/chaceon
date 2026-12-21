@@ -10,6 +10,8 @@ Every pinned version, read on 2026-10-30 (v) unless marked.
 | rust-gpu | `60d1e25` (2026-10-27), `nightly-2026-08-15` | `rust/gpu-spirv/Cargo.toml`, its `rust-toolchain.toml` | `just spirv` |
 | SPIRV-Tools | Homebrew `spirv-tools` 1.4.363.0, `SPIRV-Tools v2026.4`: runs `spirv-opt` after `spirv_exact`, and `spirv-val` | not pinned ⚠: `just spirv` uses what is on the PATH | `spirv-opt --version` |
 | CUDA | 13.3.1 (`nvcr.io/nvidia/cuda:13.3.1-cudnn-devel-ubuntu24.04`, arm64), compile only; driver 580 or later for CUDA 13 ⚠ | `docker/Dockerfile.ptx` | `just ptx` |
+| CUDA driver binding, x86-64 | RTX 4090, driver 595.112.07, ptxas 13.0.88 (v, 2026-12-21) | `rust/tools/spirv_shel/src/cuda.rs`, system `libcuda.so.1` | `nvidia-smi`, `ptxas --version` |
+| ww3-gpu math data | x86-64 glibc 2.44, checked at build time (v, 2026-12-21) | `rust/crates/ww3-kernels/build.rs` | `ldd "$ref/ww3_shel"` |
 | Linux Rust for replays | `rust:1.90-bookworm`, same Debian as the reference | `scripts/rust_in_ref.sh` | `just snl1-cmp` |
 | Runtime MPI, build | `rust:1.90-bookworm` plus `libopenmpi-dev` 4.1.4-3, `libclang-dev` and `clang` 14.0-55.7 (bindgen), rsmpi `mpi` 0.8.0 and `mpi-sys` 0.2.4 (`rust/Cargo.lock`) | `docker/Dockerfile.mpi` (target `builder`), `rust/crates/ww3-host/Cargo.toml` | `scripts/rust_mpi.sh --image` |
 | Runtime MPI, run | Open MPI 4.1.4 (`libopenmpi3` 4.1.4-3+b1) on the reference image, glibc 2.36 | `docker/Dockerfile.mpi` (target `run`) | `docker run --rm --entrypoint mpirun chaceon-ref-mpi:switch_chaceon_shrd --version` |

@@ -123,6 +123,9 @@ pub fn fld_to_ij(fld: &str, m: &ModDef) -> Option<(usize, usize)> {
         "MSD" => (8, 3),
         "MCD" => (8, 4),
         "QP" => (8, 5),
+        "SKW" if m.is_ww3_gpu() => (8, 7),
+        "EMB" if m.is_ww3_gpu() => (8, 8),
+        "EMC" if m.is_ww3_gpu() => (8, 9),
         "DTD" => (9, 1),
         "FC" => (9, 2),
         "CFX" => (9, 3),
@@ -375,7 +378,7 @@ impl GrdIn {
         c.done("out_grd header");
         assert_eq!(idstr, "WAVEWATCH III GRID OUTPUT FILE", "ILLEGAL IDSTR, READ : {idstr}");
         assert_eq!(verogr, "2019-10-04", "ILLEGAL VEROGR, READ : {verogr}");
-        assert!(nogrp as usize == NOGRP && ngrpp as usize == NGRPP, "DIFFERENT NUMBER OF FIELDS, FILE : {nogrp} {ngrpp}");
+        assert!(nogrp as usize == NOGRP && ngrpp as usize == crate::iogo::output_columns(m), "DIFFERENT NUMBER OF FIELDS, FILE : {nogrp} {ngrpp}");
         if gname != m.gname {
             println!("\n *** WAVEWATCH III WARNING IN W3IOGO :\n     ILLEGAL GNAME, READ : {gname}\n                  CHECK : {}\n", m.gname);
         }
@@ -389,7 +392,7 @@ impl GrdIn {
     pub fn read(&mut self, m: &ModDef) -> bool {
         let Some(mut c) = self.recs.try_next() else { return false };
         self.time = [c.i(), c.i()];
-        for f in self.flogrd.iter_mut() {
+        for f in &mut self.flogrd[..NOGRP * crate::iogo::output_columns(m)] {
             *f = c.i() != 0;
         }
         c.done("TIME and FLOGRD");

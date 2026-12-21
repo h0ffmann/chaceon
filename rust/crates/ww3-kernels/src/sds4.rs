@@ -10,7 +10,7 @@
 use crate::constants::{DWAT, GRAV, PI, TPI};
 use crate::real::Real;
 use crate::util::{floor, nint, pow3, pow5, sign};
-use ww3_libm::{atan2f, expf, logf, powf, sincosf, sqrtf, tanhf};
+use ww3_libm::{expf, logf, powf, sincosf, sqrtf};
 
 const KHSMAX: Real = 2.;
 const FAC_KD2: Real = 1000.;
@@ -27,6 +27,7 @@ const TMAX_NUM: Real = f32::from_bits(0x41fb53d2);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sds4Params {
+    pub ww3_gpu: u32,
     pub nk: i32,
     pub nth: i32,
     pub nspec: i32,
@@ -287,7 +288,7 @@ pub fn w3sds4(
                 msssum!(ik3, 4) = msssum!(ik3, 4) + mssps2;
                 msssum!(ik3, 5) = msssum!(ik3, 5) + msspcs;
             });
-            let mut mssd = 0.5 * atan2f(2. * msssum!(ik, 5), msssum!(ik, 3) - msssum!(ik, 4));
+            let mut mssd = 0.5 * crate::fork_math::atan2(2. * msssum!(ik, 5), msssum!(ik, 3) - msssum!(ik, 4), p.ww3_gpu);
             if mssd < 0. {
                 mssd = mssd + PI;
             }
@@ -420,7 +421,7 @@ pub fn w3sds4(
                 let miche = if p.ssdsbm[0] == 1. {
                     1.
                 } else {
-                    let x = tanhf((kk!(ik) * depth).min(10.));
+                    let x = crate::fork_math::tanh((kk!(ik) * depth).min(10.), p.ww3_gpu);
                     let b = &p.ssdsbm;
                     let y = x * (b[1] + x * (b[2] + x * (b[3] + x * b[4])));
                     y * y
@@ -430,7 +431,7 @@ pub fn w3sds4(
                 let sdiagiso = ssdsc!(2) * sig!(ik) * ssdsc!(6) * (e * e);
                 let coef2 = ssdsc!(2) * sig!(ik) * (1. - ssdsc!(6)) / (coef1 * coef1);
                 each!(i, (ik - 1) * nth + 1, ik * nth, {
-                    ddiag!(i) = sdiagiso + coef2 * powf((v!(o_bth, i) - coef1).max(0.), p.ssdsp);
+                    ddiag!(i) = sdiagiso + coef2 * crate::mvec::pow((v!(o_bth, i) - coef1).max(0.), p.ssdsp, i - (ik - 1) * nth, nth, p.ww3_gpu);
                 });
             });
 
@@ -599,7 +600,7 @@ pub fn w3sds4(
                             let e = ecos[ix!(0, ith)] * cos_d + esin[ix!(0, ith)] * sin_d;
                             1. + ssdsc!(18) * (powf(msssum!(ik, 1) * kloc, ssdsc!(14)) * (e * e))
                         };
-                        v!(o_lmod, ith) = powf(facstrainl, ssdsc!(19));
+                        v!(o_lmod, ith) = crate::mvec::pow(facstrainl, ssdsc!(19), ith, nth, p.ww3_gpu);
                     });
                 } else {
                     each!(ith, 1, nth, {
@@ -610,19 +611,22 @@ pub fn w3sds4(
                 // Lambda
                 each!(ith, 1, nth, {
                     brl!(is0 + ith) = ssdsc!(9)
-                        * expf(-ssdsbr / v!(o_bth, ith))
+                        * crate::mvec::exp(-ssdsbr / v!(o_bth, ith), ith, nth, p.ww3_gpu)
                         * (1.0 + ssdsc!(13) * powf((kk!(ik) / ko).max(1.), ssdsc!(15)))
                         / (ssdsc!(13) + 1.)
                         * v!(o_lmod, ith);
                 });
                 // Breaking strength : generalisation of Duncan's b parameter
                 let btover = sqrtf(v!(o_bth0, ik)) - sqrtf(p.ssdsbt);
-                v!(o_brm12, ik) = ssdsc!(2) * powf(btover.max(0.), 2.5) / sig!(ik);
+                // WW3@5123f40d model/src/w3src4md.F90:2512-2516 divides SRHS by SIG.
+                let strength = ssdsc!(2) * powf(btover.max(0.), 2.5);
+                v!(o_brm12, ik) = if p.ww3_gpu != 0 { strength } else { strength / sig!(ik) };
                 let c5 = pow5(ci);
                 each!(ith, 1, nth, {
                     let is = is0 + ith;
                     brl!(is) = sign(brl!(is), btover).max(0.);
                     srhs!(is) = v!(o_brm12, ik) / GRAV2 * brl!(is) * c5;
+                    if p.ww3_gpu != 0 { srhs!(is) /= sig!(ik); }
                     ddiag!(is) = srhs!(is) * ssdsbr / v!(o_bth, ith).max(1.0e-20) / a!(is).max(1.0e-20);
                 });
             });
@@ -666,6 +670,11 @@ pub fn w3sds4(
     }
     whitecap[wc_off] = 0.;
     whitecap[wc_off + 1] = 0.;
+    // WW3@5123f40d model/src/w3src4md.F90:2585-2604.
+    if p.ww3_gpu != 0 {
+        whitecap[wc_off + 2] = 0.;
+        whitecap[wc_off + 3] = 0.;
+    }
     let ikw = floor(p.aaircmin).min(nk);
     each!(ik, 1, ikw, {
         let ci = sig!(ik) / kk!(ik);
@@ -673,14 +682,15 @@ pub fn w3sds4(
         let brm12 = v!(o_brm12, ik);
         let mut sum4 = 0.;
         let mut sum5 = 0.;
+        let pw = if p.ww3_gpu != 0 { powf(brm12 / ssdsc!(2), 3. / 5.) } else { 0. };
         each!(i, is0 + 1, is0 + nth, {
             sum4 = sum4 + brl!(i);
-            sum5 = sum5 + brl!(i) * brm12;
+            sum5 = sum5 + if p.ww3_gpu != 0 { brl!(i) * (-ssdsc!(2)) * pw } else { brl!(i) * brm12 };
         });
         v!(o_coef4, ik) = ci * ci * sum4 * 2. * PI / GRAV * ssdsc!(7) * dden[ix!(0, ik)] / (sig!(ik) * cg!(ik));
         v!(o_coef5, ik) = pow3(ci) * sum5 * p.aairgb / GRAV * dden[ix!(0, ik)] / (sig!(ik) * cg!(ik));
     });
-    each!(ik, ikw, nk, {
+    each!(ik, ikw + p.ww3_gpu as i32, nk, {
         v!(o_coef4, ik) = 0.;
         v!(o_coef5, ik) = 0.;
     });

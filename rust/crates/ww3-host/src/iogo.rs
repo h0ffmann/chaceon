@@ -16,6 +16,10 @@ use ww3_kernels::srce::SrceOut;
 pub const UNDEF: Real = -999.9;
 const NOGRP: usize = 10;
 const NGRPP: usize = 25;
+// WW3@5123f40d model/src/w3odatmd.F90:331. MetOcean uses 25 columns.
+pub(crate) fn output_columns(m: &ModDef) -> usize {
+    if m.is_ww3_gpu() { 20 } else { NGRPP }
+}
 
 /// `FLOGRD`, 1-based `(IFI, IFJ)` flattened in Fortran's order.
 #[derive(Clone)]
@@ -31,7 +35,8 @@ impl Flags {
 }
 
 /// `W3FLDTOIJ`, for the fields written here.
-const IDS: [(&str, usize, usize); 75] = [
+const IDS: [(&str, usize, usize); 78] = [
+    ("SKW", 8, 7), ("EMB", 8, 8), ("EMC", 8, 9),
     ("DPT", 1, 1), ("CUR", 1, 2), ("WND", 1, 3), ("AST", 1, 4), ("WLV", 1, 5),
     ("HS", 2, 1), ("LM", 2, 2), ("T02", 2, 3), ("T0M1", 2, 4), ("T01", 2, 5), ("FP", 2, 6),
     ("DIR", 2, 7), ("SPR", 2, 8), ("DP", 2, 9), ("HIG", 2, 10), ("MXE", 2, 11), ("MXES", 2, 12),
@@ -58,6 +63,9 @@ pub fn ids(list: &str, m: &ModDef) -> Flags {
     for name in list.split_whitespace() {
         let e = IDS.iter().find(|x| x.0 == name);
         let e = e.unwrap_or_else(|| panic!("output field {name} is not implemented"));
+        if e.1 == 8 && (7..=9).contains(&e.2) {
+            assert!(m.is_ww3_gpu(), "{name} requires the ww3-gpu grid format");
+        }
         f.set(e.1, e.2, true);
     }
     for i in 1..=5 {
@@ -401,7 +409,12 @@ fn calc_wbt(m: &ModDef, g: &Input, isea: usize, a: &[Real], cg: &[Real], wn: &[R
     let hs = 4. * 0f32.max(et).sqrt();
     let (mut top, mut bot): (Real, Real) = (0., 0.);
     for ik in 0..nk {
-        let e4 = esig[ik].powf(4.);
+        // WW3@5123f40d w3iogomd.F90:4532-4533, __w3iogomd_MOD_calc_wbt uses _ZGVbN4vv_powf.
+        let e4 = if m.is_ww3_gpu() {
+            ww3_kernels::mvec::pow(esig[ik], 4., ik as i32 + 1, m.nk, 1)
+        } else {
+            esig[ik].powf(4.)
+        };
         top += e4 * sig[ik + 1] * m.dsii[ik];
         bot += e4 * m.dsii[ik];
     }
@@ -541,12 +554,16 @@ fn in_band(m: &ModDef, field: usize, ik: usize) -> bool {
 pub struct Grd {
     f: std::io::BufWriter<std::fs::File>,
     flags: Flags,
+    skew: Option<crate::skewness::Skewness>,
+    bias: Vec<[Real; 3]>,
 }
 
 impl Grd {
     pub fn new(path: &str, m: &ModDef, flags: Flags) -> Self {
         use std::io::Write;
-        let mut g = Self { f: std::io::BufWriter::new(std::fs::File::create(path).unwrap()), flags };
+        let skew = (7..=9).any(|j| flags.on(8, j)).then(|| crate::skewness::Skewness::new(m));
+        let bias = if skew.is_some() { vec![[UNDEF; 3]; m.nsea as usize] } else { Vec::new() };
+        let mut g = Self { skew, bias, f: std::io::BufWriter::new(std::fs::File::create(path).unwrap()), flags };
         let mut h = Vec::new();
         let mut text = |s: &str, n: usize| {
             let mut b = s.as_bytes().to_vec();
@@ -556,7 +573,7 @@ impl Grd {
         text("WAVEWATCH III GRID OUTPUT FILE", 30);
         text("2019-10-04", 10);
         text(&m.gname, 30);
-        for v in [NOGRP as i32, NGRPP as i32, m.nsea, m.nx, m.ny] {
+        for v in [NOGRP as i32, output_columns(m) as i32, m.nsea, m.nx, m.ny] {
             h.extend(v.to_be_bytes());
         }
         h.extend(UNDEF.to_be_bytes());
@@ -593,6 +610,11 @@ impl Grd {
         let mut pts: Vec<Pt> = Vec::with_capacity(nsea);
         for isea in 1..=nsea {
             let i = isea - 1;
+            if let Some(skew) = &self.skew {
+                let ns = (m.nth * m.nk) as usize;
+                let nk2 = m.nk as usize + 2;
+                skew.update(m, &g.va[isea * ns..][..ns], &g.cg[isea * nk2..][..nk2], &mut self.bias[i]);
+            }
             pts.push(outg(
                 m,
                 &fl,
@@ -608,7 +630,7 @@ impl Grd {
         let mut t = Vec::new();
         t.extend(g.time[0].to_be_bytes());
         t.extend(g.time[1].to_be_bytes());
-        for b in &fl.0 {
+        for b in &fl.0[..NOGRP * output_columns(m)] {
             t.extend((*b as i32).to_be_bytes());
         }
         self.rec(&t);
@@ -628,6 +650,10 @@ impl Grd {
             bound[i] = g.mapsta[(m.mapsf[i + 2 * nsea] - 1) as usize] == 2;
             if g.mapsta[(m.mapsf[i + 2 * nsea] - 1) as usize] < 0 {
                 dry[i] = true;
+                // WW3@5123f40d model/src/w3iogomd.F90:2975-2977.
+                if let Some(bias) = self.bias.get_mut(i) {
+                    *bias = [UNDEF; 3];
+                }
                 g.ust[i + 1] = UNDEF;
                 g.ustdir[i + 1] = UNDEF;
                 let n = |d: usize, v: &mut [Real]| v[i * d..(i + 1) * d].fill(UNDEF);
@@ -694,7 +720,7 @@ impl Grd {
         let dir = |i: usize| (g.ua[i + 1], ww3_libm::sincosf(g.ud[i + 1]));
 
         for ifi in 1..=NOGRP {
-            for ifj in 1..=NGRPP {
+            for ifj in 1..=output_columns(m) {
                 if !fl.on(ifi, ifj) {
                     continue;
                 }
@@ -808,6 +834,10 @@ impl Grd {
                     }
                     (8, 3) => w(on(|p| p.mssd, true)),
                     (8, 4) => w(on(|p| p.mscd, true)),
+                    (8, 7..=9) => {
+                        let values = sea(&|i| gone(i, true, self.bias[i][ifj - 7]));
+                        self.reals(values.into_iter());
+                    }
                     (8, 5) => w(on(|p| p.qp, true)),
                     (4, 1..=15) => {
                         let f = ifj - 1;

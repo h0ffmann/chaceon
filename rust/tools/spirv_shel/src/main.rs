@@ -6,15 +6,10 @@
 use ash::vk;
 use std::ffi::CStr;
 use ww3_host::nml::read_case;
-use ww3_host::shel::{Device, run};
-use ww3_kernels::pro3::{Ktp3Params, Ktp3Point, Ktp3Tables, Xyp3Params, Xyp3Tables};
+use ww3_host::shel::run;
+mod bindings;
+use bindings::Which;
 use ww3_kernels::real::Real;
-use ww3_kernels::sin4::{Sin4Out, Spr4Out};
-use ww3_kernels::srce::{SrceOut, SrceParams, SrcePoint, SrceTables, work_lens, work_small};
-
-fn bytes<T>(v: &[T]) -> &[u8] {
-    unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), size_of_val(v)) }
-}
 
 struct Buffer {
     buffer: vk::Buffer,
@@ -47,13 +42,6 @@ struct Gpu {
     /// `VA` bytes moved, host to device and device to host.
     up: u64,
     down: u64,
-}
-
-#[derive(Clone, Copy)]
-enum Which {
-    Xyp3,
-    Ktp3,
-    Srce,
 }
 
 unsafe fn pipe(device: &ash::Device, module: vk::ShaderModule, name: &CStr, n: u32) -> Pipe {
@@ -258,134 +246,18 @@ impl Gpu {
     }
 }
 
-impl Device for Gpu {
-    fn va_write(&mut self, va: &[Real]) {
+impl Gpu {
+    fn upload(&mut self, va: &[Real]) {
         self.va_bind(size_of_val(va));
         let b = self.va.as_ref().unwrap();
         unsafe { std::ptr::copy_nonoverlapping(va.as_ptr().cast::<u8>(), b.map, size_of_val(va)) };
         self.up += size_of_val(va) as u64;
     }
 
-    fn va_read(&mut self, va: &mut [Real]) {
+    fn download(&mut self, va: &mut [Real]) {
         let b = self.va.as_ref().unwrap();
         unsafe { std::ptr::copy_nonoverlapping(b.map, va.as_mut_ptr().cast::<u8>(), size_of_val(va)) };
         self.down += size_of_val(va) as u64;
-    }
-
-    fn whitecap_read(&mut self, w: &mut [Real]) {
-        if self.srce.buffers[50].is_some() {
-            self.get(Which::Srce, 50, w);
-        }
-    }
-
-    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize) {
-        let (nx, ny, nsea) = (p.nx as usize, p.ny as usize, p.nsea as usize);
-        let w = Which::Xyp3;
-        self.put(w, 0, bytes(std::slice::from_ref(p)));
-        self.put(w, 1, bytes(&[nspec as i32, yfirst as i32]));
-        self.put(w, 2, bytes(&[dtg]));
-        self.put(w, 21, bytes(t.cx));
-        self.put(w, 22, bytes(t.cy));
-        if !self.tables[0] {
-            self.tables[0] = true;
-            let tables: [(usize, &[u8]); 20] = [
-                (3, bytes(t.sig)), (4, bytes(t.ecos)), (5, bytes(t.esin)), (6, bytes(t.mapsf)), (7, bytes(t.mapsta)),
-                (8, bytes(t.mapstx)), (9, bytes(t.mapaxy)), (10, bytes(t.mapcxy)), (11, bytes(t.mapx2)),
-                (12, bytes(t.mapy2)), (13, bytes(t.maptrn)), (14, bytes(t.clats)), (15, bytes(t.dpdx)),
-                (16, bytes(t.dpdy)), (17, bytes(t.dqdx)), (18, bytes(t.dqdy)), (19, bytes(t.gsqrt)), (20, bytes(t.cg)),
-                (23, bytes(t.atrnx)), (24, bytes(t.atrny)),
-            ];
-            for (i, b) in tables {
-                self.put(w, i, b);
-            }
-            self.scratch(w, 25, 4 * (nx + 3) * ny * nspec);
-            for i in 26..34 {
-                self.scratch(w, i, 4 * nsea * nspec);
-            }
-            self.scratch(w, 34, 4 * (nx + 1) * ny * nspec);
-            self.scratch(w, 35, 4 * (nx + 1) * ny * nspec);
-            self.scratch(w, 36, 4 * (nx + 1) * ny * nspec);
-            self.scratch(w, 37, 4 * nx * ny * nspec);
-            self.scratch(w, 38, 4 * (nx + 3) * ny * nspec);
-            self.scratch(w, 39, 4 * (nx + 1) * ny * nspec);
-        }
-        self.run(w, nspec);
-    }
-
-    fn ktp3(&mut self, p: &Ktp3Params, t: &Ktp3Tables, pts: &[Ktp3Point], active: &[u32], cg: &[Real], wn: &[Real]) {
-        let (nk, nth, n) = (p.nk as usize, p.nth as usize, pts.len());
-        let nk2 = nk + 2;
-        let w = Which::Ktp3;
-        self.put(w, 0, bytes(std::slice::from_ref(p)));
-        self.put(w, 1, bytes(pts));
-        if !self.tables[1] {
-            self.tables[1] = true;
-            let tables: [&[u8]; 12] = [
-                bytes(t.sig), bytes(t.dsip), bytes(t.ecos), bytes(t.esin), bytes(t.ec2), bytes(t.esc), bytes(t.es2),
-                bytes(t.mapwn), bytes(t.mapth2), bytes(t.mapwn2), bytes(cg), bytes(wn),
-            ];
-            for (i, b) in tables.iter().enumerate() {
-                self.put(w, 2 + i, b);
-            }
-            self.put(w, 25, bytes(active));
-            self.scratch(w, 15, 4 * nk2 * n);
-            self.scratch(w, 16, 4 * nk * n);
-            self.scratch(w, 17, 4 * nk * n);
-            self.scratch(w, 18, 4 * nth * n);
-            self.scratch(w, 19, 4 * nk2 * (nth + 3) * n);
-            self.scratch(w, 20, 4 * nk2 * (nth + 1) * n);
-            self.scratch(w, 21, 4 * nk2 * (nth + 2) * n);
-            self.scratch(w, 22, 4 * nk2 * (nth + 1) * n);
-            self.scratch(w, 23, 4 * nk2 * nth * n);
-            self.scratch(w, 24, 4 * nk2 * (nth + 1) * n);
-        }
-        self.run(w, n);
-    }
-
-    fn srce(
-        &mut self,
-        p: &SrceParams,
-        t: &SrceTables,
-        pts: &[SrcePoint],
-        active: &[u32],
-        wn1: &[Real],
-        cg1: &[Real],
-        out: &mut [SrceOut],
-    ) {
-        let (n, nspec) = (pts.len(), p.nspec as usize);
-        let w = Which::Srce;
-        self.put(w, 23, bytes(pts));
-        if !self.tables[2] {
-            self.tables[2] = true;
-            let (l_snl, l_sds, l_ids) = work_lens(p);
-            let tables: [(usize, &[u8]); 27] = [
-                (0, bytes(std::slice::from_ref(p))), (1, bytes(t.sig)), (2, bytes(t.sig2)), (3, bytes(t.dden)),
-                (4, bytes(t.dden2)), (5, bytes(t.ec2)), (6, bytes(t.es2)), (7, bytes(t.esc)), (8, bytes(t.ecos)),
-                (9, bytes(t.esin)), (10, bytes(t.af11)), (11, bytes(t.pm)), (12, bytes(t.ic)),
-                (13, bytes(t.satindices)), (14, bytes(t.satweights)), (15, bytes(t.cumulw)), (16, bytes(t.iktab)),
-                (17, bytes(t.dcki)), (18, bytes(t.qbi)), (19, bytes(t.fwtable)), (20, bytes(t.tauhft)),
-                (21, bytes(t.tauhft2)), (22, bytes(t.taut)), (24, bytes(wn1)), (25, bytes(cg1)), (53, bytes(active)),
-                (54, bytes(t.erftable)),
-            ];
-            for (i, b) in tables {
-                self.put(w, i, b);
-            }
-            self.scratch(w, 27, n * size_of::<SrceOut>());
-            for i in 28..46 {
-                self.scratch(w, i, n * nspec * 4);
-            }
-            self.scratch(w, 46, n * l_snl * 4);
-            self.scratch(w, 47, n * l_sds * 4);
-            self.scratch(w, 48, n * l_ids * 4);
-            self.scratch(w, 49, n * work_small(p) * 4);
-            self.scratch(w, 50, n * 16);
-            self.scratch(w, 51, n * size_of::<Sin4Out>());
-            self.scratch(w, 52, n * size_of::<Spr4Out>());
-            // BEDFORM: the run reads mod_def.ww3 for BT1 only, which never touches it.
-            self.scratch(w, 55, 4);
-        }
-        self.run(w, n);
-        self.get(w, 27, out);
     }
 }
 

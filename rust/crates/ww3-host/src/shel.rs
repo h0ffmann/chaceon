@@ -2059,12 +2059,13 @@ fn write_points(
         let wx = rd[0] * ua[0] * sc[0].1 + rd[1] * ua[1] * sc[1].1 + rd[2] * ua[2] * sc[2].1 + rd[3] * ua[3] * sc[3].1;
         let wy = rd[0] * ua[0] * sc[0].0 + rd[1] * ua[1] * sc[1].0 + rd[2] * ua[2] * sc[2].0 + rd[3] * ua[3] * sc[3].0;
         let wao = sqrtf(wx * wx + wy * wy);
-        let wdo = if wao > 1.0e-7 { atan2f(wy, wx) } else { 0. };
+        let angle = |y, x| ww3_kernels::fork_math::atan2(y, x, m.is_ww3_gpu() as u32);
+        let wdo = if wao > 1.0e-7 { angle(wy, wx) } else { 0. };
         let aso = rd[0] * w.asv[is[0]] + rd[1] * w.asv[is[1]] + rd[2] * w.asv[is[2]] + rd[3] * w.asv[is[3]];
         let curx = rd[0] * w.cx[is[0]] + rd[1] * w.cx[is[1]] + rd[2] * w.cx[is[2]] + rd[3] * w.cx[is[3]];
         let cury = rd[0] * w.cy[is[0]] + rd[1] * w.cy[is[1]] + rd[2] * w.cy[is[2]] + rd[3] * w.cy[is[3]];
         let cao = sqrtf(curx * curx + cury * cury);
-        let cdo = if cao > 1.0e-7 { atan2f(cury, curx) } else { 0. };
+        let cdo = if cao > 1.0e-7 { angle(cury, curx) } else { 0. };
 
         let mut b = vec![0u8; 12]; // W3IOPO zeroes IW, II, IL before it writes them.
         let iceo = rd[0] * ice[is[0]] + rd[1] * ice[is[1]] + rd[2] * ice[is[2]] + rd[3] * ice[is[3]];

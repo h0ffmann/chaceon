@@ -113,7 +113,7 @@ fn fma32(a: f32, b: f32, c: f32) -> f32 {
 /// Exact `a*b+c` in `f64` (Boldo and Melquiond, 2008), for arguments far from overflow and
 /// underflow, as all of `sincosf`'s and `powf`'s are.
 #[inline]
-fn fma64(a: f64, b: f64, c: f64) -> f64 {
+pub fn fma64(a: f64, b: f64, c: f64) -> f64 {
     const SPLIT: f64 = 134217729.0;
     let (t, u) = (a * SPLIT, b * SPLIT);
     let (ah, bh) = (t - (t - a), u - (u - b));
