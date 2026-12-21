@@ -158,3 +158,4 @@
 | `W3UINI` | WW3 routine that initializes the action spectrum from wind and grid spacing |
 | `SDSCUM` | ST4 cumulative breaking coefficient. WW3 at `c0eacbc4` uses the directional calculation for negative values and the isotropic calculation for positive values |
 | `CUMSIGP` | ST4 exponent on angular frequency in the long-wave direction calculation |
+| `WCM` | Whitecap moment, field 10 in WW3 output group 5 |

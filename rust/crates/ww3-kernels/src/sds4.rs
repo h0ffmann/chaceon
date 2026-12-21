@@ -748,6 +748,12 @@ pub fn w3sds4(
             whitecap[wc_off] = whitecap[wc_off] + v!(o_coef4, ik) * (1. - whitecap[wc_off]);
             whitecap[wc_off + 3] = whitecap[wc_off + 3] + v!(o_coef5, ik);
         });
+        // ww3-gpu@e488eea st4_sds4.hpp:692-698. CUDA encodes the invalid
+        // WCM sum differently from the x86 Fortran build when SDSC2 is zero.
+        #[cfg(target_arch = "nvptx64")]
+        if p.ww3_gpu != 0 && whitecap[wc_off + 3].to_bits() == 0x7fff_ffff {
+            whitecap[wc_off + 3] = Real::from_bits(0xffc0_0000);
+        }
     }
 
     if p.flogrd58 != 0 {
