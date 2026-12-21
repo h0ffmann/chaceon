@@ -16,3 +16,4 @@ mpi = { version = "=0.8.0", optional = true, default-features = false }
 mpi = ["dep:mpi"]
 # The read side of the system NetCDF C library (ncread.rs), for ww3_prnc. Off by default.
 netcdf = []
+pdlib-mpi = ["mpi"]

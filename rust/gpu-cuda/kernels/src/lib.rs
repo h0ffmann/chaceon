@@ -1026,3 +1026,35 @@ pub unsafe fn flx3(
     }
     unsafe { *out.add(point) = ww3_kernels::flx3::w3flx3(p, ewn1, &points[point]) };
 }
+
+/// One block owns a partition. All reads of a node's angular neighbors
+/// complete before any of its values change. Lane zero sums in WW3 order.
+/// # Safety
+/// The driver binds all arrays for n nodes and ns spectral bins per node.
+#[kernel]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pdlib_solve(
+    config: *const u32,
+    limits: *const f64,
+    area: *const f32,
+    wet: *const u8,
+    directions: *const u8,
+    offsets: *const i32,
+    columns: *const i32,
+    diagonal: *const i32,
+    matrix: *const f32,
+    rhs: *const f32,
+    cad: *const f32,
+    va: *mut f32,
+    done: *mut u32,
+    next: *mut f32,
+    result: *mut u32,
+) {
+    unsafe {
+        ww3_kernels::pdlib::solve_block(
+            config, limits, area, wet, directions, offsets, columns, diagonal, matrix, rhs,
+            cad, va, done, next, result, thread::index_1d() as usize,
+            thread::block_dim_x() as usize, || thread::sync_threads(),
+        );
+    }
+}

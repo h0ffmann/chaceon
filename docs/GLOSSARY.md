@@ -27,6 +27,8 @@
 | `lavapipe` | Mesa's CPU implementation of Vulkan, the only place this repository runs SPIR-V |
 | `NoContraction` | SPIR-V decoration that stops a driver fusing a multiply and an add |
 | CRD | Contour residual distribution: the family of schemes WW3 uses on triangles |
+| ParMETIS | Parallel graph partitioner used by PDLIB to assign mesh nodes to MPI ranks |
+| Halo | Neighboring nodes owned by another rank whose spectra a local matrix row reads |
 | `PDLIB` | WW3's domain decomposition for unstructured grids |
 | `out_pnt.ww3` | WW3's point output: spectra and scalars at output points |
 | lavapipe | Mesa's Vulkan implementation on the CPU |

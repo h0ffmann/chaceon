@@ -31,7 +31,7 @@ use ww3_kernels::srce::{SRCE_DIRECT, SrceOut, SrceParams, SrcePoint, SrceTables,
 use ww3_libm::{atanf, sincosf, sqrtf};
 
 pub mod par;
-mod implicit;
+pub mod implicit;
 
 const UNDEF: Real = -999.9;
 const U10MIN: Real = 1.;
@@ -1007,8 +1007,14 @@ fn gather_out(
 
 fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Device>, comm: &Par) {
     if m.gtype == 3 {
-        assert!(device.is_none() && comm.size() == 1, "PDLIB currently requires one CPU rank");
-        return implicit::run(m, r, dir);
+        assert!(device.is_none(), "unsupported PDLIB device");
+        if comm.size() > 1 {
+            #[cfg(feature = "pdlib-mpi")]
+            return implicit::run_distributed(m, r, dir, comm, &mut ());
+            #[cfg(not(feature = "pdlib-mpi"))]
+            panic!("build with pdlib-mpi for distributed PDLIB");
+        }
+        return implicit::run(m, r, dir, &mut ());
     }
     assert!(!m.fldry, "FLDRY is not implemented");
     let mut nbc = NestIn::new(dir, m.flbpi);

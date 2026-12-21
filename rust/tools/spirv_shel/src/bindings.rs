@@ -7,7 +7,7 @@ use ww3_kernels::real::Real;
 use ww3_kernels::sin4::{Sin4Out, Spr4Out};
 use ww3_kernels::srce::{SrceOut, SrceParams, SrcePoint, SrceTables, work_lens, work_small};
 
-fn bytes<T>(v: &[T]) -> &[u8] {
+pub(super) fn bytes<T>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), size_of_val(v)) }
 }
 

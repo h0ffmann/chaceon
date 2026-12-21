@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Regional, single-partition PDLIB at WW3@c0eacbc4.
+//! Regional PDLIB at WW3@c0eacbc4.
 use crate::moddef::ModDef;
 use ww3_kernels::constants::{DERA, RADIUS};
 
@@ -332,7 +332,16 @@ impl Domain {
     }
 
     pub fn step(&self, m: &ModDef, dt: f32, va: &mut [f32], work: &mut Workspace) -> usize {
-        use ww3_kernels::pdlib::{Stop, System};
+        self.step_with(m, dt, va, work, &mut ())
+    }
+    pub fn step_with(
+        &self,
+        m: &ModDef,
+        dt: f32,
+        va: &mut [f32],
+        work: &mut Workspace,
+        backend: &mut dyn Solver,
+    ) -> usize {
         let nth = m.nth as usize;
         let nk = m.nk as usize;
         let ns = nth * nk;
@@ -372,7 +381,7 @@ impl Domain {
             rhs,
             cad: &self.cad,
         };
-        let iter = sys.solve(va, done, sum, &stop);
+        let iter = backend.solve(&sys, va, done, sum, &stop);
         for (i, v) in va.iter_mut().enumerate() {
             let ip = i / ns;
             *v = (self.cg[ip * (nk + 2) + 1 + i % ns / nth] / m.clats[ip] * *v).max(0.);
@@ -380,3 +389,39 @@ impl Domain {
         iter
     }
 }
+
+use ww3_kernels::pdlib::{Stop, System};
+pub trait Halo: ww3_kernels::pdlib::Exchange {
+    fn outgoing(&self) -> &[usize];
+    fn incoming(&self) -> &[usize];
+}
+pub trait Solver {
+    fn writer(&self) -> bool {
+        true
+    }
+    fn solve(
+        &mut self,
+        sys: &System,
+        va: &mut [f32],
+        done: &mut [bool],
+        sum: &mut [f64],
+        stop: &Stop,
+    ) -> usize {
+        self.partition(sys, va, done, sum, stop, None)
+    }
+    fn partition(
+        &mut self,
+        sys: &System,
+        va: &mut [f32],
+        done: &mut [bool],
+        sum: &mut [f64],
+        stop: &Stop,
+        halo: Option<&mut dyn Halo>,
+    ) -> usize {
+        match halo {
+            None => sys.solve(va, done, sum, stop),
+            Some(h) => sys.solve_partition(va, done, sum, stop, h),
+        }
+    }
+}
+impl Solver for () {}

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # PDLIB implicit propagation
 
-The Rust CPU path implements the single-rank, static-depth IMPTOTAL
+The Rust solver implements the static-depth IMPTOTAL
 configuration in ww3-gpu's `switch_lab_pdlib`. It reads the Gmsh grid,
 builds the local sparse rows and assembles the DB1 and TR1 contributions
 before transport and refraction. It updates complete spectral blocks in
@@ -59,6 +59,63 @@ namelists and change the stop and final restart times to
 `20100801 000100` in both shell namelists. Regenerate each grid,
 cold restart and forecast before repeating the comparisons.
 
+## MPI and CUDA
+
+(v) On 2026-12-21 the 60-step LIMON case at WW3@c0eacbc4 gave identical
+cold and final restarts, gridded fields and point spectra in these runs.
+Each comparison used the same rank count on both sides. The strict grid
+failure above applies to every row.
+
+| Rust solver | MPI ranks | Device |
+|---|---|---|
+| CPU | 1, 2, 3, 4 | x86-64 Linux |
+| Rust-CUDA | 1, 2 | One RTX 4090, shared by both ranks in the two-rank run |
+
+The one-rank and two-rank WW3 final restarts differ. Two independent
+two-rank WW3 forecasts agreed. The unweighted graph follows triangle
+order in `PDLIB/yowpdlibmain.F90:305-412,498-717`. Each rank calls the
+same system ParMETIS partitioner as WW3, with seed 15 and one-based
+indices. The Rust solver updates owned nodes in global order, exchanges
+neighbor spectra after each sweep and sums integer convergence counts
+across ranks. Only rank zero writes output. Every rank retains a copy
+of the mesh and assembles the matrix on the CPU.
+
+One CUDA block processes a partition. Threads solve spectral bins in
+parallel. One lane accumulates signed changes in WW3 order. With MPI,
+only halo columns move between host and device between sweeps. Each
+step transfers the assembled system and spectrum to the GPU and returns
+the solution for host processing. This is a device solver with host
+assembly. Fully resident propagation and separate physical GPUs remain
+unverified. The ledger keeps these paths at `translated`.
+
+Use the system MPI and 32-bit ParMETIS build in [VERSIONS.md](../../VERSIONS.md).
+Set the variables from the reference instructions above. Build the CUDA
+binary with the matching toolkit. Run the hardware commands under owner
+supervision. For each rank count use a fresh pair directory. The pair
+command stops at the grid difference after both forecasts finish.
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --release -p ww3_shel --features pdlib-mpi
+cargo build --manifest-path rust/Cargo.toml --release -p spirv_shel --bin cuda_shel --features cuda,pdlib-mpi
+just ptx-native
+export CHACEON_RANKS=2   # repeat with 1, 3 and 4 for CPU
+bash scripts/ww3_gpu_pair.sh "$WW3" "$bin" tp2.6_pdlib
+```
+
+Set `case_dir` as above and run the four CPU comparisons. For one or
+two ranks run the device solver in a new directory with the Rust inputs.
+
+```bash
+mkdir "$case_dir/cuda"
+cp "$case_dir/rust/"{ww3_shel.nml,mod_def.ww3,restart.ww3} "$case_dir/cuda/"
+mpirun -n "$CHACEON_RANKS" rust/target/release/cuda_shel \
+    rust/gpu-cuda/out/chaceon_sm89.cubin "$case_dir/cuda"
+for f in restart restart001 out_grd out_pnt; do
+    cmp "$case_dir/ref/$f.ww3" "$case_dir/cuda/$f.ww3"
+done
+cmp "$case_dir/ref/mod_def.ww3" "$case_dir/cuda/mod_def.ww3"
+```
+
 ## Scope
 
 - The local geometry follows `PDLIB/yowpdlibmain.F90:1356-1417`.
@@ -67,6 +124,6 @@ cold restart and forecast before repeating the comparisons.
   ST0's mean parameters use the same arithmetic as W3SPR1.
 - The PDLIB gather in `pdlib_field_vec.F90:1353-1374,1796-1817`
   omits QKK. CFLTHMAX retains its initial value on this implicit path.
-- Multi-rank halo exchanges, time-varying depth, currents, external
-  boundary forcing, hot starts, other solver modes and device execution
+- Time-varying depth, currents, external boundary forcing, hot starts,
+  other solver modes, weighted partitions and multi-GPU runs
   remain outside this evidence. No timing claim.

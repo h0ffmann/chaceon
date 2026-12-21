@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! WW3@c0eacbc4 model/src/w3profsmd_pdlib.F90:5802-6268.
-//! Single-partition IMEM=1 Jacobi with ordered block Gauss-Seidel updates.
+//! IMEM=1 Jacobi with ordered block Gauss-Seidel updates.
 //! Arrays omit the dummy VA column. CSR offsets start at zero, indices at one.
 
 pub struct System<'a> {
@@ -23,10 +23,30 @@ pub struct Stop {
     pub percent: f64,
 }
 
+pub trait Exchange {
+    fn owns(&self, _: usize) -> bool {
+        true
+    }
+    fn sync(&mut self, _: &mut [f32]) {}
+    fn count(&self, n: usize) -> usize {
+        n
+    }
+}
+impl Exchange for () {}
 impl System<'_> {
     /// Steady depth, no current. Each node sees earlier nodes' new spectra.
     /// The scratch vector holds a complete block until all directions are read.
     pub fn solve(&self, va: &mut [f32], done: &mut [bool], sum: &mut [f64], stop: &Stop) -> usize {
+        self.solve_partition(va, done, sum, stop, &mut ())
+    }
+    pub fn solve_partition(
+        &self,
+        va: &mut [f32],
+        done: &mut [bool],
+        sum: &mut [f64],
+        stop: &Stop,
+        exchange: &mut (impl Exchange + ?Sized),
+    ) -> usize {
         let n = self.area.len();
         let ns = sum.len();
         let nth = self.nth;
@@ -35,6 +55,9 @@ impl System<'_> {
         loop {
             let mut converged = 0;
             for ip in 0..n {
+                if !exchange.owns(ip) {
+                    continue;
+                }
                 if self.wet[ip] == 0 || done[ip] {
                     converged += 1;
                     continue;
@@ -77,22 +100,29 @@ impl System<'_> {
                     converged += 1;
                 }
             }
+            exchange.sync(va);
             if iter > stop.max_iter
                 || (iter % 10 == 0
-                    && (n - converged) as f64 / n as f64 * 100.
+                    && (n - exchange.count(converged)) as f64 / n as f64 * 100.
                         <= stop.percent + f32::MIN_POSITIVE as f64)
             {
                 break;
             }
             iter += 1;
         }
+        self.mask(va);
+        iter
+    }
+    pub fn mask(&self, va: &mut [f32]) {
+        let n = self.area.len();
+        let ns = va.len() / n;
+        let nth = self.nth;
         for ip in 0..n {
             for k in 0..ns {
                 let v = &mut va[ip * ns + k];
                 *v = v.max(0.) * self.wet[ip] as f32 * self.directions[ip * nth + k % nth] as f32;
             }
         }
-        iter
     }
 }
 
@@ -111,4 +141,159 @@ pub fn wavnu3(si: f32, h: f32) -> (f32, f32) {
     let sinh = ((ww3_libm::exp(x) - ww3_libm::exp(-x)) * 0.5) as f32;
     let cg = 0.5 * (1. + 2. * kh / sinh) * si / k;
     (k, cg)
+}
+
+/// One block owns a partition. All reads of a node's angular neighbors
+/// complete before any of its values change. Lane zero sums in WW3 order.
+/// # Safety
+/// All lanes in a block must call with the same buffers and a block barrier.
+/// config has six words (n, ns, nth, max_iter, dt bits, sweep), limits has
+/// two doubles. CSR offsets have n+1 entries, columns and matrix have one
+/// index and ns values per entry. Each node has ns values in va, rhs and
+/// cad, nth directions and one area, wet, diagonal and done value. Scratch
+/// next holds ns floats. result is a single shared word.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn solve_block(
+    config: *const u32,
+    limits: *const f64,
+    area: *const f32,
+    wet: *const u8,
+    directions: *const u8,
+    offsets: *const i32,
+    columns: *const i32,
+    diagonal: *const i32,
+    matrix: *const f32,
+    rhs: *const f32,
+    cad: *const f32,
+    va: *mut f32,
+    done: *mut u32,
+    next: *mut f32,
+    result: *mut u32,
+    lane: usize,
+    stride: usize,
+    barrier: impl Fn(),
+) {
+    unsafe {
+        let n = *config as usize;
+        let ns = *config.add(1) as usize;
+        let nth = *config.add(2) as usize;
+        let max_iter = *config.add(3);
+        let dt = f32::from_bits(*config.add(4)) as f64;
+        // Zero runs the complete partition locally. MPI ranks launch one
+        // sweep at a time and exchange only interface columns between launches.
+        let sweep = *config.add(5);
+        let mut i = lane;
+        while sweep <= 1 && i < n {
+            done.add(i).write_volatile((*wet.add(i) == 0) as u32);
+            i += stride;
+        }
+        barrier();
+        let mut iter = if sweep == 0 { 0 } else { sweep - 1 };
+        loop {
+            let mut ip = 0;
+            while ip < n {
+                if done.add(ip).read_volatile() == 0 {
+                    let p = ip * ns;
+                    let diag = (*diagonal.add(ip) as usize - 1) * ns;
+                    let scale = dt * *area.add(ip) as f64;
+                    let mut k = lane;
+                    while k < ns {
+                        let mut sum = *rhs.add(p + k) as f64;
+                        let mut j = *offsets.add(ip) as usize;
+                        while j < *offsets.add(ip + 1) as usize {
+                            let jp = *columns.add(j) as usize - 1;
+                            if jp != ip {
+                                sum -= (*matrix.add(j * ns + k)
+                                    * va.add(jp * ns + k).read_volatile())
+                                    as f64;
+                            }
+                            j += 1;
+                        }
+                        let prev = p + if k % nth == 0 { k + nth - 1 } else { k - 1 };
+                        let after = p + if k % nth == nth - 1 {
+                            k + 1 - nth
+                        } else {
+                            k + 1
+                        };
+                        sum -= -scale
+                            * (*cad.add(prev) as f64).max(0.)
+                            * va.add(prev).read_volatile() as f64;
+                        sum -= scale
+                            * (*cad.add(after) as f64).min(0.)
+                            * va.add(after).read_volatile() as f64;
+                        next.add(k)
+                            .write_volatile((sum / *matrix.add(diag + k) as f64) as f32);
+                        k += stride;
+                    }
+                    barrier();
+                    if lane == 0 && iter > 1 {
+                        let (mut total, mut diff) = (0f64, 0f64);
+                        let mut k = 0;
+                        while k < ns {
+                            let new = next.add(k).read_volatile() as f64;
+                            total += new;
+                            diff += va.add(p + k).read_volatile() as f64 - new;
+                            k += 1;
+                        }
+                        let change = if total > 0. { diff.abs() / total } else { 0. };
+                        done.add(ip).write_volatile((change < *limits) as u32);
+                    }
+                    barrier();
+                    k = lane;
+                    while k < ns {
+                        va.add(p + k).write_volatile(next.add(k).read_volatile());
+                        k += stride;
+                    }
+                    barrier();
+                }
+                ip += 1;
+            }
+            if sweep != 0 && lane != 0 {
+                return;
+            }
+            if lane == 0 {
+                let mut stop = iter > max_iter;
+                if sweep == 0 && iter % 10 == 0 {
+                    let mut converged = 0;
+                    let mut i = 0;
+                    while i < n {
+                        converged += done.add(i).read_volatile() as usize;
+                        i += 1;
+                    }
+                    stop |= (n - converged) as f64 / n as f64 * 100.
+                        <= *limits.add(1) + f32::MIN_POSITIVE as f64;
+                }
+                if sweep != 0 {
+                    if iter % 10 == 0 {
+                        let mut remaining = 0;
+                        let mut i = 0;
+                        while i < n {
+                            remaining += (done.add(i).read_volatile() == 0) as u32;
+                            i += 1;
+                        }
+                        result.write_volatile(remaining);
+                    }
+                    return;
+                }
+                result.write_volatile(if stop { iter + 1 } else { 0 });
+            }
+            barrier();
+            let stop = result.read_volatile() != 0;
+            barrier();
+            if stop {
+                break;
+            }
+            iter += 1;
+        }
+        let mut j = lane;
+        while j < n * ns {
+            let ip = j / ns;
+            let value = va.add(j).read_volatile().max(0.)
+                * *wet.add(ip) as f32
+                * *directions.add(ip * nth + j % nth) as f32;
+            va.add(j).write_volatile(value);
+            j += stride;
+        }
+    }
 }

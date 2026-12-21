@@ -2,6 +2,7 @@
 //! Launch the Rust-CUDA kernels assembled with ptxas --fmad=false.
 //! Usage: cuda_shel <chaceon_smXX.cubin> <case directory>.
 mod bindings;
+mod cuda_pdlib;
 use bindings::Which;
 use std::ffi::{CString, c_char, c_void};
 use std::ptr::null_mut;
@@ -79,6 +80,7 @@ impl Buffer {
 struct Gpu {
     module: Handle,
     functions: [Handle; 3],
+    implicit: [Buffer; 15],
     buffers: [Vec<Buffer>; 3],
     tables: [bool; 3],
     va: Buffer,
@@ -109,6 +111,7 @@ impl Gpu {
         Self {
             module,
             functions,
+            implicit: std::array::from_fn(|_| Buffer::default()),
             buffers: [41, 26, 56].map(|n| (0..n).map(|_| Buffer::default()).collect()),
             tables: [false; 3],
             va: Buffer::default(),
@@ -218,7 +221,13 @@ impl Gpu {
 impl Drop for Gpu {
     fn drop(&mut self) {
         unsafe {
-            for b in self.buffers.iter().flatten().chain([&self.va]) {
+            for b in self
+                .buffers
+                .iter()
+                .flatten()
+                .chain(&self.implicit)
+                .chain([&self.va])
+            {
                 if b.ptr != 0 {
                     cuMemFree_v2(b.ptr);
                 }
@@ -235,7 +244,18 @@ fn main() {
     let dir = args.next().expect("case directory");
     let (m, r) = read_case(&dir);
     let mut gpu = Gpu::new(&cubin);
-    run(&m, r, &dir, Some(&mut gpu));
+    let par = ww3_host::shel::par::Par::init();
+    if par.size() > 1 {
+        assert_eq!(m.gtype, 3);
+        #[cfg(feature = "pdlib-mpi")]
+        ww3_host::shel::implicit::run_distributed(&m, r, &dir, &par, &mut gpu);
+        #[cfg(not(feature = "pdlib-mpi"))]
+        panic!("build with pdlib-mpi for distributed PDLIB");
+    } else if m.gtype == 3 {
+        ww3_host::shel::implicit::run(&m, r, &dir, &mut gpu)
+    } else {
+        run(&m, r, &dir, Some(&mut gpu))
+    }
     println!(
         "{} CUDA dispatches, VA bytes up {}, down {}",
         gpu.dispatches, gpu.up, gpu.down
