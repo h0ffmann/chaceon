@@ -736,6 +736,7 @@ impl ModDef {
 
     pub fn srce(&self, snl: Snl1Params, flogrd: (bool, bool)) -> SrceParams {
         let mut p = SrceParams {
+            tr1: (self.fnames[5] == "------------------------------") as u32,
             nk: self.nk,
             nth: self.nth,
             nspec: self.nk * self.nth,

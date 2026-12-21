@@ -150,21 +150,22 @@ pub fn run(dir: &str) {
 }
 
 pub fn run_for_grid(dir: &str, fork: bool) {
-    write_grid(dir, fork, false);
+    write_grid(dir, fork, false, false);
 }
 
 pub fn run_switch(dir: &str, switches: &str) {
     let keys: Vec<_> = switches.split_whitespace().collect();
     let has = |k| keys.contains(&k);
-    for key in ["PR3", "UQ", "FLX0", "LN1", "ST4", "STAB0", "NL1", "DB1", "TR0", "BS0", "IC0", "IS0", "REF0"] {
+    for key in ["PR3", "UQ", "FLX0", "LN1", "ST4", "STAB0", "NL1", "DB1", "BS0", "IC0", "IS0", "REF0"] {
         if !has(key) { refuse(&format!("switch file without {key}")); }
     }
     if has("BT1") == has("BT4") { refuse("expected one of BT1 and BT4"); }
-    write_grid(dir, true, has("BT4"));
+    write_grid(dir, true, has("BT4"), has("TR1"));
 }
 
-fn write_grid(dir: &str, fork: bool, bt4: bool) {
-    let (m, reached) = build_for_grid(dir, fork, bt4);
+fn write_grid(dir: &str, fork: bool, bt4: bool, tr1: bool) {
+    let (mut m, reached) = build_for_grid(dir, fork, bt4);
+    if tr1 { m.fnames[5] = "------------------------------".into(); }
     let path = format!("{dir}/mod_def.ww3");
     iogr::write(&m, &path);
     let sea = m.nsea;

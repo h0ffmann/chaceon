@@ -39,3 +39,4 @@ pub mod mvec;
 #[cfg(ww3_mvec)]
 mod mvec_tables;
 pub mod fork_math;
+pub mod str1;

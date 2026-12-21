@@ -190,3 +190,4 @@ w3flx3md:w3flx3	model/src/w3flx3md.F90:95-249	155	routine	just flx3-cmp on 14 ca
 # Fork-only routines at WW3@5123f40d, outside the MetOcean line totals.
 ww3-gpu:w3iogomd:secondhh	model/src/w3iogomd.F90:4622-4863	242	host	rust/port_report/SECONDHH.md	rust/crates/ww3-host/src/skewness.rs
 ww3-gpu:w3iogomd:skewness	model/src/w3iogomd.F90:4883-5054	172	host	rust/port_report/SKEWNESS.md	rust/crates/ww3-host/src/skewness.rs
+w3str1md:w3str1	model/src/w3str1md.F90:183-543	361	translated	ww3-gpu fork only, default_6 and default_20, rust/port_report/W3STR1.md	rust/crates/ww3-kernels/src/str1.rs

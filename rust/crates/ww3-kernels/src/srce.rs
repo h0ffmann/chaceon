@@ -30,6 +30,7 @@ pub const SRCE_BT4: i32 = 4;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SrceParams {
+    pub tr1: u32,
     pub nk: i32,
     pub nth: i32,
     pub nspec: i32,
@@ -560,6 +561,9 @@ pub fn w3srce(
             t.iktab, t.dcki, t.qbi, &*spec, wn1, cg1, &sq, &mut *w.vsds, &mut *w.vdds, &mut *w.brlambda,
             &mut *w.whitecap, &mut *w.w_sds, &mut *w.iw_sds, so, ko, wo, o_sds, o_ids,
         );
+        if p.tr1 != 0 {
+            crate::str1::w3str1(p, t, spec, cg1, wn1, depth, so, ko, w.w_sds, o_sds);
+        }
         w3sdb1(p, &*spec, depth, emean, fmean, wnmean, &mut *w.vsdb, &mut *w.vddb, so);
         if p.btopt == SRCE_BT4 {
             // TAUBBL is overwritten on every pass; the last one is what W3SRCE divides by DTG.
@@ -596,6 +600,10 @@ pub fn w3srce(
         each!(is, 1, nspech, {
             v!(vs, is) = v!(vsln, is) + v!(vsin, is) + v!(vsnl, is) + v!(vsds, is) + v!(vsbt, is);
             v!(vd, is) = v!(vdin, is) + v!(vdnl, is) + v!(vdds, is) + v!(vdbt, is);
+            if p.tr1 != 0 {
+                v!(vs, is) += w.w_sds[ix!(o_sds, is)];
+                v!(vd, is) += w.w_sds[ix!(o_sds + nspec as usize, is)];
+            }
             let damax = v!(dam, is).min((p.xrel * v!(specinit, is)).max(afilt));
             let afac = 1. / (v!(vs, is) / damax).abs().max(1.0e-10);
             dt = dt.min(afac / (1. + afac * v!(vd, is).min(0.)).max(1.0e-10));
@@ -629,6 +637,15 @@ pub fn w3srce(
                 let einc1 = v!(vsdb, is) * dt / (1. - hdt * v!(vddb, is)).max(1.);
                 sp!(is) = (sp!(is) + einc1).max(0.);
             });
+            // W3SRCE:1782-1787 applies TR1 again after depth breaking.
+            if p.tr1 != 0 {
+                each!(is, 1, nspech, {
+                    let src = w.w_sds[ix!(o_sds, is)];
+                    let diag = w.w_sds[ix!(o_sds + nspec as usize, is)];
+                    let inc = src * dt / (1. - hdt * diag).max(1.);
+                    sp!(is) = (sp!(is) + inc).max(0.);
+                });
+            }
         }
 
         wc!(3) = 0.;
