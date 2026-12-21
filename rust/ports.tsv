@@ -193,3 +193,10 @@ ww3-gpu:w3iogomd:skewness	model/src/w3iogomd.F90:4883-5054	172	host	rust/port_re
 w3str1md:w3str1	model/src/w3str1md.F90:183-543	361	translated	ww3-gpu fork only, default_6 and default_20, rust/port_report/W3STR1.md	rust/crates/ww3-kernels/src/str1.rs
 w3sic4md:w3sic4	model/src/w3sic4md.F90:121-803	683	translated	ww3-gpu fork only, method 1, rust/port_report/W3SIC4.md	rust/crates/ww3-kernels/src/srce.rs
 w3updtmd:w3uic1	model/src/w3updtmd.F90:1555-1659	105	translated	ww3-gpu fork, homogeneous ice thickness, rust/port_report/W3UIC1.md	rust/crates/ww3-host/src/shel.rs
+w3fld1md:infld	model/src/w3fld1md.F90:781-875	95	translated	GFS source step, rust/port_report/INFLD.md	rust/crates/ww3-kernels/src/fld2.rs
+w3fld1md:sig2wn	model/src/w3fld1md.F90:1174-1247	74	translated	GFS source step, rust/port_report/SIG2WN.md	rust/crates/ww3-kernels/src/fld2.rs
+w3fld2md:wnd2sat	model/src/w3fld2md.F90:592-687	96	translated	GFS source step, rust/port_report/WND2SAT.md	rust/crates/ww3-kernels/src/fld2.rs
+w3fld2md:w3fld2	model/src/w3fld2md.F90:65-590	526	translated	GFS source step, rust/port_report/W3FLD2.md	rust/crates/ww3-kernels/src/fld2.rs
+w3fld1md:appendtail	model/src/w3fld1md.F90:878-1170	293	translated	GFS source step, rust/port_report/APPENDTAIL.md	rust/crates/ww3-kernels/src/fld2.rs
+w3srcemd:calc_fpi	model/src/w3srcemd.F90:2428-2545	118	translated	GFS source step, rust/port_report/CALC_FPI.md	rust/crates/ww3-kernels/src/fld2.rs
+w3fld1md:wnd2z0m	model/src/w3fld1md.F90:1251-1375	125	translated	GFS source step, rust/port_report/WND2Z0M.md	rust/crates/ww3-kernels/src/fld2.rs

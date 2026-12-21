@@ -183,8 +183,10 @@ pub fn write(m: &ModDef, path: &str) {
         o.fs(&bounds);
         o.end();
     }
-    o.fs(&[m.slnc1, m.fspm, m.fshf]);
-    o.end();
+    if m.fld2.is_none() {
+        o.fs(&[m.slnc1, m.fspm, m.fshf]);
+        o.end();
+    }
 
     o.fs(&[m.zzwnd, m.aalpha, m.zz0max, m.bbeta, m.ssinthp, m.zzalp, m.ttauwshelter]);
     o.i(m.sswellfpar);
@@ -250,5 +252,10 @@ pub fn write(m: &ModDef, path: &str) {
     o.fs(&[m.wdcg, m.wdth]);
     o.end();
 
+    if let Some((choice, pars)) = m.fld2 {
+        o.i(choice);
+        o.fs(&pars);
+        o.end();
+    }
     std::fs::write(path, &o.file).unwrap_or_else(|e| panic!("{path}: {e}"));
 }

@@ -1920,6 +1920,13 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                         gather_out(comm, l, nspec, &mut s, &mut dtdyn, &mut fcut, &mut src, &mut whitecap);
                     }
                 }
+                if p.fld2.enabled != 0 && flsou {
+                    for i in 1..=nsea {
+                        if mapsta[(m.mapsf[i - 1 + 2 * nsea] - 1) as usize] == 1 {
+                            s.fpis[i] = src[i].fpi;
+                        }
+                    }
+                }
                 // The only reads of the resident spectrum: what an output due now needs.
                 if let Some(d) = device.as_deref_mut() {
                     if (0..5).any(|j| flout[j] && dsec21(time, tonext[j]) == 0.) {

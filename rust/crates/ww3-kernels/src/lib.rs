@@ -40,3 +40,4 @@ pub mod mvec;
 mod mvec_tables;
 pub mod fork_math;
 pub mod str1;
+pub mod fld2;

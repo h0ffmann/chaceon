@@ -128,7 +128,8 @@ impl Skewness {
         // The reference retains the previous values below the energy threshold.
         if e > 1e-7 {
             let norm = |v: f32, i: f32, j: f32, k: f32| {
-                let d = e.powf(i) * x.powf(j) * y.powf(k);
+                // The fork calls powf even for exponent 0.5 (SKEWNESS, w3iogomd.F90:5027).
+                let d = ww3_libm::powf(e, i) * ww3_libm::powf(x, j) * ww3_libm::powf(y, k);
                 if d != 0. { v / d } else { 0. }
             };
             let skew = norm(mu[0], 1.5, 0., 0.);

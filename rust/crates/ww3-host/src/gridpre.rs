@@ -157,6 +157,7 @@ pub fn run_for_grid(dir: &str, fork: bool) {
 struct Switches {
     bt4: bool,
     tr1: bool,
+    gfs: bool,
     ic1: bool,
     ic4: bool,
     ref1: bool,
@@ -165,17 +166,18 @@ struct Switches {
 pub fn run_switch(dir: &str, switches: &str) {
     let keys: Vec<_> = switches.split_whitespace().collect();
     let has = |k| keys.contains(&k);
-    for key in ["PR3", "UQ", "FLX0", "LN1", "ST4", "STAB0", "NL1", "DB1", "BS0"] {
+    for key in ["PR3", "UQ", "FLX0", "ST4", "STAB0", "NL1", "DB1", "BS0"] {
         if !has(key) { refuse(&format!("switch file without {key}")); }
     }
-    for choices in [&["BT1", "BT4"][..], &["TR0", "TR1"], &["IC0", "IC1", "IC4"], &["IS0", "IS1"], &["REF0", "REF1"]] {
+    for choices in [&["LN1", "SEED"][..], &["BT1", "BT4"], &["TR0", "TR1"], &["IC0", "IC1", "IC4"], &["IS0", "IS1"], &["REF0", "REF1"]] {
         if choices.iter().filter(|k| has(**k)).count() != 1 {
             refuse(&format!("expected one of {choices:?}"));
         }
     }
+    if has("SEED") != has("FLD2") { refuse("SEED and FLD2 must be paired"); }
     if has("IC1") != has("IS1") { refuse("IC1 and IS1 must be paired"); }
     write_grid(dir, true, Switches {
-        bt4: has("BT4"), tr1: has("TR1"), ic1: has("IC1"), ic4: has("IC4"), ref1: has("REF1"),
+        gfs: has("SEED"), bt4: has("BT4"), tr1: has("TR1"), ic1: has("IC1"), ic4: has("IC4"), ref1: has("REF1"),
     });
 }
 
@@ -446,6 +448,15 @@ fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<Str
     }
     m.zzwnd = v.r("ZWND");
     m.aalpha = v.r("ALPHA0");
+    if switches.gfs {
+        m.fnames[0] = "------------------------------".into();
+        let mut tail = Vars::new(vec![("TAILTYPE", Val::I(0)), r("TAILLEV", 0.006),
+            r("TAILT1", 1.25), r("TAILT2", 3.), r("FALPHA", m.aalpha)]);
+        readnl("FLD2", &mut tail);
+        if !(0..=1).contains(&tail.i("TAILTYPE")) { refuse("FLD2 tail type"); }
+        m.fld2 = Some((tail.i("TAILTYPE"), [tail.r("TAILLEV").clamp(0.0005, 0.04),
+            tail.r("TAILT1"), tail.r("TAILT2"), tail.r("FALPHA")]));
+    }
     m.bbeta = v.r("BETAMAX");
     m.ssinbr = v.r("SINBR");
     m.ssinthp = v.r("SINTHP");

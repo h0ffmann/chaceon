@@ -189,6 +189,7 @@ pub struct ModDef {
     pub btbeta: f32,
     /// WW3@5123f40d model/src/w3iogrmd.F90:923. Absent at MetOcean 92e2cf66.
     pub ic_numerics: Option<bool>,
+    pub fld2: Option<(i32, [f32; 4])>,
     pub is1: Option<[f32; 2]>,
     pub ic4: Option<[f32; 2]>,
     pub ref1: Option<[f32; 10]>,
@@ -520,10 +521,12 @@ impl ModDef {
             c.done("IC4");
             c = r.next();
         }
-        (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
-        c.done("SLNC1");
-
-        let mut c = r.next();
+        let gfs = m.fnames[0] == "------------------------------";
+        if !gfs {
+            (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
+            c.done("SLNC1");
+            c = r.next();
+        }
         m.zzwnd = c.f();
         m.aalpha = c.f();
         m.zz0max = c.f();
@@ -646,6 +649,11 @@ impl ModDef {
         }
         (m.wdcg, m.wdth) = (c.f(), c.f());
         c.done("WDCG");
+        if gfs {
+            let mut c = r.next();
+            m.fld2 = Some((c.i(), [c.f(), c.f(), c.f(), c.f()]));
+            c.done("FLD2");
+        }
         m
     }
 
@@ -796,6 +804,21 @@ impl ModDef {
             },
             ..Default::default()
         };
+        if let Some((choice, tail)) = self.fld2 {
+            let mut nkt = self.nk as u32;
+            let top = self.sig[self.nk as usize];
+            let mut k = 0.5 * (top * top / ww3_kernels::constants::GRAV);
+            assert!(self.xfr > 1. && k > 0.);
+            while k < 366. {
+                nkt += 1;
+                assert!(nkt < 100000, "FLD2 tail exceeds grid capacity");
+                k *= self.xfr * self.xfr;
+            }
+            p.fld2 = ww3_kernels::fld2::Params {
+                enabled: 1, nkt: nkt + 1, choice, tail, xfr: self.xfr, facsd: self.facsd, fttr: self.fttr,
+                thoff: self.th[0] / self.dth,
+            };
+        }
         p.icescales.copy_from_slice(&self.icescales);
         p
     }
