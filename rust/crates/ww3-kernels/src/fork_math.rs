@@ -27,7 +27,7 @@ SOFTWARE.
 */
 
 pub fn tanh(x: f32, fork: u32) -> f32 {
-    if fork == 0 {
+    if !crate::mvec::x86_math(fork) {
         return ww3_libm::tanhf(x);
     }
     let bits = x.to_bits() & 0x7fffffff;
@@ -89,7 +89,7 @@ project (file src/binary32/log10/log10f.c, revision ebff4c43).
 
 // W3SIN4 calls this only for roughness ratios >= 3. W3SBT4 extends the range to 0.3.
 pub fn log10(x: f32, fork: u32) -> f32 {
-    if fork == 0 || x < 0.3 || !x.is_finite() {
+    if !crate::mvec::x86_math(fork) || x < 0.3 || !x.is_finite() {
         return ww3_libm::log10f(x);
     }
     const TR: [f64; 65] = [
@@ -269,7 +269,7 @@ project (file src/binary32/atan2/atan2f.c, revision 9b28a4a).
 // The rational approximation covers ordinary finite ratios. The rare
 // double-precision rounding boundary still needs the extended-precision path.
 pub fn atan2(y: f32, x: f32, fork: u32) -> f32 {
-    if fork == 0 || !x.is_finite() || !y.is_finite() || x == 0. || y == 0. {
+    if !crate::mvec::x86_math(fork) || !x.is_finite() || !y.is_finite() || x == 0. || y == 0. {
         return ww3_libm::atan2f(y, x);
     }
     let gap = x.abs().to_bits() as i32 - y.abs().to_bits() as i32;

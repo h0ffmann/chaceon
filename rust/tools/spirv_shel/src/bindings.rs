@@ -16,6 +16,7 @@ pub(super) enum Which {
     Xyp3,
     Ktp3,
     Srce,
+    Ulev,
 }
 
 impl Device for Gpu {
@@ -27,18 +28,54 @@ impl Device for Gpu {
         self.download(va);
     }
 
+    fn va_zero(&mut self, offset: usize, len: usize) {
+        self.zero_spectrum(offset, len);
+    }
+
+    fn invalidate_grid_tables(&mut self) {
+        self.tables.fill(false);
+    }
+
+    fn ulev(&mut self, p: &ww3_kernels::ulev::Level, action: &[i32], dsip: &[Real], old_wn: &[Real],
+            old_cg: &[Real], wn: &[Real], cg: &[Real]) {
+        let w = Which::Ulev;
+        self.put(w, 0, bytes(std::slice::from_ref(p)));
+        self.put(w, 1, bytes(action));
+        for (i, v) in [dsip, old_wn, old_cg, wn, cg].into_iter().enumerate() {
+            self.put(w, i + 2, bytes(v));
+        }
+        self.scratch(w, 7, 4 * p.nth as usize * p.nk as usize);
+        self.run(w, p.nth as usize);
+    }
+
     fn whitecap_read(&mut self, w: &mut [Real]) {
         if self.tables[2] {
             self.get(Which::Srce, 50, w);
         }
     }
 
-    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize) {
+    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize, bnd: Option<ww3_kernels::pro3::Xyp3Bnd<'_>>) {
         let (nx, ny, nsea) = (p.nx as usize, p.ny as usize, p.nsea as usize);
         let w = Which::Xyp3;
         self.put(w, 0, bytes(std::slice::from_ref(p)));
         self.put(w, 1, bytes(&[nspec as i32, yfirst as i32]));
         self.put(w, 2, bytes(&[dtg]));
+        // W3IOBC can clear FLBPI at EOF. Keep the allocations but disable the old spectra.
+        if let Some(b) = bnd.filter(|b| !b.isbpi.is_empty()) {
+            self.put(w, 41, bytes(&[b.t0, b.t0n, 1f32]));
+            self.put(w, 42, bytes(b.isbpi));
+            self.put(w, 43, bytes(b.bbpi0));
+            self.put(w, 44, bytes(b.bbpin));
+            self.boundary_bound = true;
+        } else {
+            self.put(w, 41, bytes(&[0f32; 3]));
+            if !self.boundary_bound {
+                self.boundary_bound = true;
+                for i in 42..=44 {
+                    self.scratch(w, i, 4);
+                }
+            }
+        }
         self.put(w, 21, bytes(t.cx));
         self.put(w, 22, bytes(t.cy));
         if !self.tables[0] {
@@ -125,7 +162,9 @@ impl Device for Gpu {
             for (i, b) in tables {
                 self.put(w, i, b);
             }
-            self.scratch(w, 27, n * size_of::<SrceOut>());
+            // Source threads skip inactive points. Retain host diagnostics
+            // when an ice update changes the active mask.
+            self.put(w, 27, bytes(out));
             for i in 28..46 {
                 self.scratch(w, i, n * nspec * 4);
             }
@@ -133,7 +172,12 @@ impl Device for Gpu {
             self.scratch(w, 47, n * l_sds * 4);
             self.scratch(w, 48, n * l_ids * 4);
             self.scratch(w, 49, n * work_small(p) * 4);
-            self.scratch(w, 50, n * 16);
+            // ST6 writes WCH only. WCC, WCF and WCM retain WW3’s initial UNDEF.
+            if p.st6.enabled != 0 {
+                self.put(w, 50, bytes(&vec![ww3_host::iogo::UNDEF; 4 * n]));
+            } else {
+                self.scratch(w, 50, n * 16);
+            }
             self.scratch(w, 51, n * size_of::<Sin4Out>());
             self.scratch(w, 52, n * size_of::<Spr4Out>());
             self.scratch(w, 55, if p.btopt == ww3_kernels::srce::SRCE_BT4 { n * 3 * 4 } else { 4 });

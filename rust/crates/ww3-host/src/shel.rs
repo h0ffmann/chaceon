@@ -402,6 +402,7 @@ fn w3uice(
     mapst2: &mut [i32],
     src: &mut [SrceOut],
     nspec: usize,
+    mut device: Option<&mut dyn Device>,
 ) {
     let nsea = m.nsea as usize;
     s.tice = f.tfn;
@@ -409,6 +410,12 @@ fn w3uice(
     for (st2, mi) in mapst2.iter_mut().zip(&mapice) {
         *st2 -= mi;
     }
+    let mut clear = |va: &mut [Real], isea: usize| {
+        va[nspec * isea..nspec * (isea + 1)].fill(0.);
+        if let Some(d) = device.as_deref_mut() {
+            d.va_zero((isea - 1) * nspec, nspec);
+        }
+    };
     for isea in 1..=nsea {
         let c = (m.mapsf[isea - 1 + 2 * nsea] - 1) as usize;
         let fc = field_cell(m, isea);
@@ -420,7 +427,7 @@ fn w3uice(
         if icei >= m.ficen && mapice[c] == 0 {
             mapsta[c] = -mapsta[c].abs();
             mapice[c] = 1;
-            s.va[nspec * isea..nspec * (isea + 1)].fill(0.);
+            clear(&mut s.va, isea);
             src[isea].charn = m.aalpha;
         }
         if icei < m.ficen && mapice[c] == 1 {
@@ -428,13 +435,16 @@ fn w3uice(
             s.ust[isea] = 0.05;
             if mapst2[c] == 0 {
                 mapsta[c] = mapsta[c].abs();
-                s.va[nspec * isea..nspec * (isea + 1)].fill(0.);
+                clear(&mut s.va, isea);
                 src[isea].charn = m.aalpha;
             }
         }
     }
     for (st2, mi) in mapst2.iter_mut().zip(&mapice) {
         *st2 += mi;
+    }
+    if let Some(d) = device {
+        d.invalidate_grid_tables();
     }
 }
 
@@ -452,6 +462,7 @@ fn w3ulev(
     cg: &mut [Real],
     mapsta: &mut [i32],
     mapst2: &mut [i32],
+    device: Option<&mut dyn Device>,
 ) {
     const KDMAX: Real = 4.;
     const RDKMIN: Real = 0.05;
@@ -464,6 +475,8 @@ fn w3ulev(
         *st2 -= 2 * d;
     }
     let dwo = dw.to_vec();
+    // 0 keeps a column, 1 clears it on a wet/dry transition, 2 redistributes it.
+    let mut resident = device.map(|d| (d, vec![0i32; nsea], wn.to_vec(), cg.to_vec()));
     for isea in 1..=nsea {
         s.wlv[isea] = f.fan[field_cell(m, isea)];
         dw[isea] = (0f32).max(s.wlv[isea] - m.zb[isea - 1]);
@@ -491,6 +504,7 @@ fn w3ulev(
         let sp = nspec * isea;
         if s.wlv[isea] - m.zb[isea - 1] <= 0. {
             if mapdry[c] == 0 {
+                if let Some((_, actions, _, _)) = &mut resident { actions[isea - 1] = 1; }
                 s.va[sp..sp + nspec].fill(0.);
                 mapdry[c] = 1;
                 mapsta[c] = -mapsta[c].abs();
@@ -499,6 +513,7 @@ fn w3ulev(
         }
         if mapdry[c] == 1 {
             mapdry[c] = 0;
+            if let Some((_, actions, _, _)) = &mut resident { actions[isea - 1] = 1; }
             s.va[sp..sp + nspec].fill(0.);
             s.ust[isea] = 0.05;
             if mapst2[c] == 0 {
@@ -508,6 +523,10 @@ fn w3ulev(
         }
         let rdk = (wno[1] - wn[1 + w]).abs() / dwn[1];
         if rdk < RDKMIN || mapsta[c] < 0 {
+            continue;
+        }
+        if let Some((_, actions, _, _)) = &mut resident {
+            actions[isea - 1] = 2;
             continue;
         }
         for ik in 1..=nk {
@@ -573,6 +592,11 @@ fn w3ulev(
                 }
             }
         }
+    }
+    if let Some((d, actions, old_wn, old_cg)) = resident {
+        let params = ww3_kernels::ulev::Level { nth: m.nth as u32, nk: m.nk as u32, fachfa: m.fachfa };
+        d.ulev(&params, &actions, &m.dsip, &old_wn, &old_cg, wn, cg);
+        d.invalidate_grid_tables();
     }
     for (st2, d) in mapst2.iter_mut().zip(&mapdry) {
         *st2 += 2 * d;
@@ -799,9 +823,9 @@ fn iopp(m: &ModDef, mapsta: &[i32], pts: &[(Real, Real, String)]) -> Vec<Point> 
 }
 
 /// Which sea points `W3KTP3` and `W3SRCE` act on.
-fn active_of(m: &ModDef, mapsta: &[i32]) -> Vec<u32> {
+fn active_of(m: &ModDef, mapsta: &[i32], comm: &Par) -> Vec<u32> {
     let nsea = m.nsea as usize;
-    (0..nsea).map(|i| (mapsta[(m.mapsf[i + 2 * nsea] - 1) as usize] == 1) as u32).collect()
+    (0..nsea).map(|i| (comm.mine(i + 1) && mapsta[(m.mapsf[i + 2 * nsea] - 1) as usize] == 1) as u32).collect()
 }
 
 /// `MAPSTX`: `MAPSTA` with two ghost columns on each side.
@@ -815,29 +839,8 @@ fn mapstx_fill(m: &ModDef, mapsta: &[i32], x: &mut [i32]) {
     }
 }
 
-// One lane of glibc 2.44 _ZGVbN4v_cosf, as in ww3-gpu
-// kokkos/tools/libm_bits/glibc_mathf.hpp:503-510,534-547.
-fn wind_cos(x: Real) -> Real {
-    if !(x.abs() <= 10000.) {
-        return sincosf(x).1;
-    }
-    let f = f32::from_bits;
-    let shifted = (f(0x3fc90fdb) + x) * f(0x3ea2f983) + f(0x4b400000);
-    let y = (shifted - f(0x4b400000)) - 0.5;
-    let mut r = x - y * f(0x40490000);
-    r -= y * f(0x3a7da000);
-    r -= y * f(0x34222000);
-    r -= y * f(0x2cb4611a);
-    let r2 = r * r;
-    let rs = f(r.to_bits() ^ (shifted.to_bits() << 31));
-    let mut p = f(0x362edef8) * r2 + f(0xb94fb7ff);
-    p = p * r2 + f(0x3c08876a);
-    p = p * r2 + f(0xbe2aaaa6);
-    rs + (r2 * p) * rs
-}
-
 /// `W3UINI`: a fetch-limited JONSWAP with `COS**2` spreading, at every sea point.
-fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
+fn w3uini(m: &ModDef, ranks: usize, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
     let (nsea, nk, nth) = (m.nsea as usize, m.nk as usize, m.nth as usize);
     let (nspec, nk2) = (nk * nth, nk + 2);
     va.fill(0.);
@@ -856,6 +859,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let alfa = 0.076 / xstar.powf(0.22);
         let fp = fstar * GRAV / u10c;
         let yln = gamma.ln();
+        let (jsea, nseal) = iogo::sea_lane(isea, nsea, ranks);
         for ik in 1..=nk {
             let fr = m.sig[ik] * TPIINV;
             let fr2 = fr * fr;
@@ -866,8 +870,8 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
             let r = (fr - fp) / (0.07 * fp);
             let cc = (-50f32).max(-0.5 * (r * r));
             // WW3@c0eacbc4 w3updtmd.F90:1225-1253 groups EXP by sea point and COS by direction.
-            let exp = |x: Real| if m.is_ww3_gpu() {
-                ww3_kernels::mvec::exp(x, isea as i32, nsea as i32, 1)
+            let exp = |x: Real| if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) {
+                ww3_kernels::mvec::exp(x, jsea, nseal, 1)
             } else {
                 x.exp()
             };
@@ -876,7 +880,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let mut d1int: Real = 0.;
         for ith in 0..nth {
             let angle = m.th[ith] - u10d[isea];
-            let v = (0f32).max(if m.is_ww3_gpu() && ith < nth / 4 * 4 { wind_cos(angle) } else { angle.cos() });
+            let v = (0f32).max(if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) && ith < nth / 4 * 4 { ww3_kernels::mvec::cos(angle) } else { angle.cos() });
             d1[ith] = v * v;
             d1int += d1[ith];
         }
@@ -922,14 +926,26 @@ fn odd_step(time: Time, dtg: Real) -> i32 {
     nint(dttst as Real / dtg) % 2
 }
 
+/// Exchange only off-rank values around the spatial propagation step.
+pub trait DeviceExchange {
+    fn transpose(&mut self, _comm: &Par, _layout: &Layout, _nspec: usize, _scatter: bool) {
+        panic!("this backend does not support distributed propagation");
+    }
+}
+
 /// Runs the spectrum's kernels somewhere other than the CPU, with `VA` resident there. `va` is
 /// `(NSPEC,1:NSEA)`, and `cg`, `wn`, `cg1`, `wn1` and every point list have one block per sea point; an
 /// entry of `active` is 0 where `MAPSTA` is not 1.
-pub trait Device {
+pub trait Device: DeviceExchange {
     fn va_write(&mut self, va: &[Real]);
     fn va_read(&mut self, va: &mut [Real]);
+    fn va_zero(&mut self, offset: usize, len: usize);
+    fn invalidate_grid_tables(&mut self);
+    #[allow(clippy::too_many_arguments)]
+    fn ulev(&mut self, p: &ww3_kernels::ulev::Level, action: &[i32], dsip: &[Real], old_wn: &[Real],
+            old_cg: &[Real], wn: &[Real], cg: &[Real]);
     fn whitecap_read(&mut self, w: &mut [Real]);
-    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize);
+    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize, bnd: Option<ww3_kernels::pro3::Xyp3Bnd<'_>>);
     #[allow(clippy::too_many_arguments)]
     fn ktp3(&mut self, p: &Ktp3Params, t: &Ktp3Tables, pts: &[Ktp3Point], active: &[u32], cg: &[Real], wn: &[Real]);
     #[allow(clippy::too_many_arguments)]
@@ -948,6 +964,11 @@ pub trait Device {
 /// Runs the case on one rank. Writes `out_grd.ww3`, `out_pnt.ww3` and `restartNNN.ww3` into `dir`.
 pub fn run(m: &ModDef, r: Run, dir: &str, device: Option<&mut dyn Device>) {
     run_impl(m, r, dir, device, &Par::serial());
+}
+
+/// Structured MPI with resident device spectra. Rank zero writes the gathered output.
+pub fn run_device_ranks(m: &ModDef, r: Run, dir: &str, comm: &Par, device: &mut dyn Device) {
+    run_impl(m, r, dir, Some(device), comm);
 }
 
 /// Runs the case on the ranks of `comm`, the CPU kernels only. Rank 0 writes the files.
@@ -1018,8 +1039,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     }
     assert!(!m.fldry, "FLDRY is not implemented");
     let mut nbc = NestIn::new(dir, m.flbpi);
-    // W3IOBC clears FLBPI when there is no nest file, so such a run is a device's too.
-    assert!(device.is_none() || !m.flbpi || !std::path::Path::new(&format!("{dir}/nest.ww3")).exists(), "input boundaries are not implemented on a device");
     let (nth, nk, nsea) = (m.nth as usize, m.nk as usize, m.nsea as usize);
     let (nx, ny) = (m.nx as usize, m.ny as usize);
     let (nspec, nk2) = (nth * nk, nk + 2);
@@ -1035,8 +1054,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
         assert!(r.ice_params[0].is_some(), "IC1 requires ICE_PARAM1");
     }
     let tables = m.tables(&t);
-    // W3ULEV changes WN, CG and VA, and W3UICE changes VA, between the kernels: a device would need them written back.
-    assert!(device.is_none() || (r.level.is_none() && r.ice.is_none()), "water levels and ice are not implemented on a device");
 
     // W3INIT.
     let (mut mapsta, mut mapst2) = unpack(&m.maptmp);
@@ -1142,20 +1159,20 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     let par = r.threads > 1 && device.is_none();
     // `DIST`: the ranks. One rank takes none of the paths below.
     let dist = comm.size() > 1;
-    assert!(!dist || device.is_none(), "ranks and a device are not combined");
     let (rank, size) = (comm.rank(), comm.size());
     let root = rank == 0;
     let mine = |isea: usize| (isea - 1) % size == rank;
     let lay = dist.then(|| Layout::new(size, nsea, nspec, nk, nth, m.dtmax, m.dtcfl, &m.sig));
-    let nown = lay.as_ref().map_or(0, |l| l.specs[rank].len());
-    let nthr = if par { r.threads } else { dist as usize };
+    let host_layout = lay.as_ref().filter(|_| device.is_none());
+    let nown = host_layout.map_or(0, |l| l.specs[rank].len());
+    let nthr = if par { r.threads } else { host_layout.is_some() as usize };
     let mut ktp_s: Vec<KtpScratch> = (0..if par { nthr } else { 0 }).map(|_| KtpScratch::new(nk, nth)).collect();
     let mut xyp_s: Vec<XypScratch> = (0..nthr).map(|_| XypScratch::new(nx, ny, nsea)).collect();
     let mut srce_s: Vec<SrceScratch> = (0..if par { nthr } else { 0 }).map(|_| SrceScratch::new(&p, nspec)).collect();
     // The components of `W3XYP3`, one column of `NSEA` values each, between its gather and its scatter.
     let mut xyp_cols: Vec<Real> = vec![0.; if dist { nown * nsea } else if par { nsea * nspec } else { 0 }];
     // W3GATH and W3SCAT's buffers: this rank's points by all components, and this rank's components by all points.
-    let nmine = lay.as_ref().map_or(0, |l| l.pts[rank].len());
+    let nmine = host_layout.map_or(0, |l| l.pts[rank].len());
     let mut buf_pts: Vec<Real> = vec![0.; nmine * nspec];
     let mut buf_cols: Vec<Real> = vec![0.; nown * nsea];
 
@@ -1356,7 +1373,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
 
                 if fliwnd {
-                    w3uini(m, &metrics, &u10, &u10d, &cg, &mut s.va);
+                    w3uini(m, size, &metrics, &u10, &u10d, &cg, &mut s.va);
                     fliwnd = false;
                     if let Some(d) = device.as_deref_mut() {
                         d.va_write(&s.va[nspec..]);
@@ -1374,7 +1391,8 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
                 if let Some(f) = r.ice.as_ref().filter(|_| dti0 != 0.) {
                     if s.tice[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dti0 {
-                        w3uice(m, f, &mut s, &mut berg, &mut mapsta, &mut mapst2, &mut src, nspec);
+                        let device_for_ice = device.as_mut().map(|d| &mut **d as &mut dyn Device);
+                        w3uice(m, f, &mut s, &mut berg, &mut mapsta, &mut mapst2, &mut src, nspec, device_for_ice);
                         dti0 = 0.;
                         flmap = true;
                     }
@@ -1393,7 +1411,16 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
                 if let Some(f) = r.level.as_ref().filter(|_| dtl0 != 0.) {
                     if s.tlev[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dtl0 {
-                        w3ulev(m, &disp, f, &mut s, &mut dw, &mut wn, &mut cg, &mut mapsta, &mut mapst2);
+                        let dev = device.as_mut().map(|d| &mut **d as &mut dyn Device);
+                        w3ulev(m, &disp, f, &mut s, &mut dw, &mut wn, &mut cg, &mut mapsta, &mut mapst2, dev);
+                        if device.is_some() {
+                            for isea in 1..=nsea {
+                                let start = nk2 * isea + 1;
+                                let to = (isea - 1) * nk..isea * nk;
+                                wn1[to.clone()].copy_from_slice(&wn[start..start + nk]);
+                                cg1[to].copy_from_slice(&cg[start..start + nk]);
+                            }
+                        }
                         ugdtupdate = true;
                         cflxy.fill(0.);
                         dtl0 = 0.;
@@ -1462,7 +1489,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                         }
                                     })
                                     .collect();
-                                let act = active_of(m, &mapsta);
+                                let act = active_of(m, &mapsta, comm);
                                 d.ktp3(&kp, &kt, &pts, &act, &cg[nk2..], &wn[nk2..]);
                                 continue;
                             }
@@ -1601,7 +1628,9 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                         // FLBPI as it stands after this step's read: the end of the file clears it.
                         let bnd = nbc.flbpi.then(|| nbc.at(nspec, time));
                         if let Some(d) = device.as_deref_mut() {
-                            d.xyp3(&px, &tb, dtg, yfirst, nspec);
+                            if let Some(l) = &lay { d.transpose(comm, l, nspec, false); }
+                            d.xyp3(&px, &tb, dtg, yfirst, nspec, bnd);
+                            if let Some(l) = &lay { d.transpose(comm, l, nspec, true); }
                         } else if let Some(l) = lay.as_ref() {
                             // `DIST`: W3GATH moves each component's values from the ranks that own the sea
                             // points to the rank that owns the component, which runs W3XYP3 on the whole
@@ -1795,7 +1824,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                     };
                     if let Some(d) = device.as_deref_mut() {
                         let pts: Vec<_> = (1..=nsea).map(|i| point(i, &s)).collect();
-                        let act = active_of(m, &mapsta);
+                        let act = active_of(m, &mapsta, comm);
                         d.srce(&p, &tables, &pts, &act, &wn1, &cg1, &mut src[1..]);
                         for isea in 1..=nsea {
                             if act[isea - 1] != 0 {
@@ -1803,7 +1832,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                 (dtdyn[isea], fcut[isea]) = (src[isea].dtdyn, src[isea].fcut);
                             } else {
                                 (s.ust[isea], s.ustdir[isea], dtdyn[isea], fcut[isea]) = (UNDEF, UNDEF, UNDEF, UNDEF);
-                                src[isea] = SrceOut::default();
                             }
                         }
                     }
@@ -1924,6 +1952,15 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
             let dt1 = if tofrst[0] == -1 { 1. } else { dsec21(time, tofrst) };
             let dt2 = if tdn[0] == -1 { 1. } else { dsec21(time, tdn) };
             if dt1 <= 0. && dt2 != 0. {
+                // The only reads of the resident spectrum: what an output due now needs.
+                if let Some(d) = device.as_deref_mut() {
+                    if (0..5).any(|j| flout[j] && dsec21(time, tonext[j]) == 0.) {
+                        d.va_read(&mut s.va[nspec..]);
+                        if flout[0] && (5..=10).any(|j| flags.on(5, j)) {
+                            d.whitecap_read(&mut whitecap[4..]);
+                        }
+                    }
+                }
                 if let Some(l) = lay.as_ref() {
                     if (0..5).any(|j| flout[j] && dsec21(time, tonext[j]) == 0.) {
                         gather_out(comm, l, nspec, &mut s, &mut dtdyn, &mut fcut, &mut src, &mut whitecap);
@@ -1933,15 +1970,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                     for i in 1..=nsea {
                         if mapsta[(m.mapsf[i - 1 + 2 * nsea] - 1) as usize] == 1 {
                             s.fpis[i] = src[i].fpi;
-                        }
-                    }
-                }
-                // The only reads of the resident spectrum: what an output due now needs.
-                if let Some(d) = device.as_deref_mut() {
-                    if (0..5).any(|j| flout[j] && dsec21(time, tonext[j]) == 0.) {
-                        d.va_read(&mut s.va[nspec..]);
-                        if flout[0] && (5..=10).any(|j| flags.on(5, j)) {
-                            d.whitecap_read(&mut whitecap[4..]);
                         }
                     }
                 }
@@ -1960,6 +1988,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                     w3cprt(&p, &CprtInput { va: &s.va, cg: &cg, wn: &wn, dw: &dw, u10: &u10, u10d: &u10d, asf: &s.asf, mapsta: &mapsta })
                                 });
                                 let mut g = Input {
+                                    point_ranks: size,
                                     time,
                                     va: &s.va,
                                     mapsta: &mapsta,
@@ -2033,18 +2062,23 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                             let path = format!("{dir}/restart{ifile:03}.ww3");
                             ifile += 1;
                             if root {
-                                let before = s.va.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                                let before = device.as_ref().map(|_| s.va.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
                                 iors::write(&path, m, &mut s, time, &mapsta, &mapst2);
-                                // W3IORS ends with VA = MAX(0.,VA).
-                                if s.va.iter().zip(&before).any(|(x, b)| x.to_bits() != *b) {
-                                    if let Some(d) = device.as_deref_mut() {
-                                        d.va_write(&s.va[nspec..]);
+                                // W3IORS clamps negative action. Each rank updates only its own changed bins.
+                                if let (Some(d), Some(old)) = (device.as_deref_mut(), before) {
+                                    for i in nspec..s.va.len() {
+                                        if mine(i / nspec) && s.va[i].to_bits() != old[i] {
+                                            assert_eq!(s.va[i].to_bits(), 0);
+                                            d.va_zero(i - nspec, 1);
+                                        }
                                     }
                                 }
                             } else {
-                                // The same clamp on the points this rank owns; the file is rank 0's.
-                                for v in &mut s.va {
-                                    *v = v.max(0.);
+                                for (i, v) in s.va.iter_mut().enumerate().skip(nspec) {
+                                    if mine(i / nspec) && v.to_bits() != v.max(0.).to_bits() {
+                                        *v = 0.;
+                                        if let Some(d) = device.as_deref_mut() { d.va_zero(i - nspec, 1); }
+                                    }
                                 }
                             }
                         }

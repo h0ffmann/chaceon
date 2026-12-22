@@ -86,6 +86,7 @@ pub fn ids(list: &str, m: &ModDef) -> Flags {
 /// What `W3WAVE` holds at an output and `W3OUTG` reads. `Scalars` come from the run. Arrays run from
 /// `ISEA = 0`, as the state in `shel.rs` does.
 pub struct Input<'a> {
+    pub point_ranks: usize,
     pub time: Time,
     pub va: &'a [Real],
     pub mapsta: &'a [i32],
@@ -163,6 +164,12 @@ struct Pt {
 
 fn sq(x: Real) -> Real {
     x * x
+}
+
+/// One-based JSEA and NSEAL on the cyclic owner, including uneven rank tails.
+pub(crate) fn sea_lane(isea: usize, nsea: usize, ranks: usize) -> (i32, i32) {
+    let owner = (isea - 1) % ranks;
+    (isea.div_ceil(ranks) as i32, (nsea - owner).div_ceil(ranks) as i32)
 }
 
 /// `W3OUTG` for sea point `isea`.
@@ -297,7 +304,7 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
 
     (q.stmaxe, q.stmaxd, q.hmaxe, q.hcmaxe, q.hmaxd, q.hcmaxd) = (UNDEF, UNDEF, UNDEF, UNDEF, UNDEF, UNDEF);
     if (m.stexu > 0. && m.steyu > 0.) || m.stedu > 0. {
-        space_time(m, a, cg, wn, &ebd, sta, (et, et1, et02, etx, ety), &mut q);
+        space_time(m, sea_lane(isea, m.nsea as usize, g.point_ranks), a, cg, wn, &ebd, sta, (et, et1, et02, etx, ety), &mut q);
     }
 
     q.mssd = 0.5 * (2. * etxy).atan2(etxx - etyy);
@@ -452,15 +459,21 @@ fn calc_wbt(m: &ModDef, g: &Input, isea: usize, a: &[Real], cg: &[Real], wn: &[R
 
 /// The space-time extremes, lines 1711-1939 of `W3OUTG`. `E` is the sums before the tail, as there.
 #[allow(clippy::too_many_arguments)]
-fn space_time(m: &ModDef, a: &[Real], cg: &[Real], wn: &[Real], ebd: &[Real], sta: i32, e: (Real, Real, Real, Real, Real), q: &mut Pt) {
+fn space_time(m: &ModDef, (jsea, nseal): (i32, i32), a: &[Real], cg: &[Real], wn: &[Real], ebd: &[Real], sta: i32, e: (Real, Real, Real, Real, Real), q: &mut Pt) {
     let (nth, nk) = (m.nth as usize, m.nk as usize);
     let sig = &m.sig;
     let (et, et1, et02, etx, ety) = e;
     let mut thmp = UNDEF;
     if sta > 0 && etx.abs() + ety.abs() > 1.0e-7 {
-        thmp = ety.atan2(etx);
+        thmp = ww3_kernels::fork_math::atan2(ety, etx, m.is_ww3_gpu() as u32);
     }
-    let (s, c) = ww3_libm::sincosf(thmp);
+    // W3OUTG vectorizes the inner JSEA loop in groups of four.
+    use ww3_kernels::mvec;
+    let (s, c) = if mvec::x86_math(m.is_ww3_gpu() as u32) && jsea <= nseal / 4 * 4 {
+        (mvec::sin(thmp), mvec::cos(thmp))
+    } else {
+        ww3_libm::sincosf(thmp)
+    };
     let (mut mssxm, mut mssym, mut mssxtm, mut mssytm, mut mssxym): (Real, Real, Real, Real, Real) = (0., 0., 0., 0., 0.);
     for ik in 1..=nk {
         let (mut abx2m, mut aby2m, mut abxm, mut abym, mut abxym): (Real, Real, Real, Real, Real) = (0., 0., 0., 0., 0.);

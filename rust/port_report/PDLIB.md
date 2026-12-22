@@ -61,12 +61,57 @@ cold restart and forecast before repeating the comparisons.
 
 ## MetOcean 7.14 reference
 
-(v) The PDLIB switch builds at the MetOcean pin `92e2cf66`. Its file
-headers differ from fork `c0eacbc4`. The LIMON grid and restart start
-with versions `2021-08-06` and `2021-05-28` on MetOcean, compared with
-`2024-11-25` and `2024-04-26` on the fork. The MetOcean solver also
-reaches its 1,000-sweep limit on steps where the fork converges earlier.
-The fork results below do not establish MetOcean parity.
+(v) MetOcean `92e2cf66` and the ww3-gpu fork `c0eacbc4` are separate
+references. Their grid and restart versions differ, and MetOcean can
+reach 1,000 sweeps where the fork converges earlier. The strict comparison
+of independently generated grids stops at the version header. Two
+MetOcean `ww3_grid` runs with the same executable and inputs also differ
+at byte 415144. The checker compares every byte.
+
+With identical MetOcean inputs, the first divergence was Charnock
+roughness at 34 wet boundary nodes in the initial frame.
+MetOcean blanks dry points only in `w3iogomd.F90:3044-3098`. Preserving
+the initial zero for wet boundary nodes made the first gridded frame
+byte-identical.
+
+The first numerical divergence in the restart spectrum was node 1,
+bin 253, at 10 seconds. MetOcean wrote `0x305e1deb` and Rust wrote zero.
+The pre-sweep owned spectra and halo copies agreed. The assembled
+right-hand-side captures differed at 178 nodes that Rust skipped by
+mesh status. MetOcean calls the source routine for each owned node
+(`w3wavemd.F90:1483-1540`). CPU and CUDA source assembly now apply
+the wet-point test for MetOcean and retain the ww3-gpu mesh-status
+gate for the fork. MetOcean's residual computation also uses the
+double-precision quotient before rounding the spectrum
+(`w3profsmd_pdlib.F90:5900-6008`).
+
+The MetOcean restart writer uses the wind arrays on the restart rank
+(`w3iorsmd.F90:833-925`, `w3initmd.F90:575-584`). In this static ST0
+case, inactive nodes outside the restart rank’s owned and halo nodes retain
+their cold values on that rank. The Rust writer preserves that behavior.
+
+(v) With MetOcean-generated inputs on both sides, strict `cmp` passed
+for both restarts, gridded fields, point spectra, and the input grid in
+the 60-step two-rank CPU replay and the one-step CUDA replays at two
+and four ranks on one RTX 4090. One-step CPU replays at three and four ranks passed the same checks.
+At four ranks a boundary Charnock value was overwritten by a halo at
+node 84. The port follows the gather order in `pdlib_field_vec.F90:1309-1333`
+for this diagnostic. These runs use the
+existing reference grid and do not establish independent grid-writer parity.
+
+For the same-input comparison, place the MetOcean `mod_def.ww3`,
+`restart.ww3` and shell namelist in a fresh directory alongside each
+run. Use the same rank count for the MetOcean and Rust forecasts. For
+the first-step replay, set the stop time and final restart time in
+both namelists to `20100801 000010`. Build and launch Rust as in the
+MPI and CUDA commands below, then compare every file.
+
+```bash
+set -eu
+for f in mod_def restart restart001 out_grd out_pnt; do
+    cmp "$ref/$f.ww3" "$port/$f.ww3"
+done
+```
 
 ## MPI and CUDA
 
@@ -93,13 +138,16 @@ One CUDA block processes a partition. Threads solve spectral bins in
 parallel. One lane accumulates signed changes in WW3 order. With MPI,
 only halo columns move between host and device between sweeps. Each
 step transfers the assembled system and spectrum to the GPU and returns
-the solution for host processing. In the current CUDA path the spatial transport contribution to
-the matrix and right-hand side is assembled on the GPU. Each spectral
-bin visits triangles in their original order. Source and refraction
-assembly remain on the CPU, with an intermediate matrix transfer at the
-transport boundary. (v) The shorter DTMAX=5 replay matched the four
-solver files at one and two CUDA ranks against the same fork. The strict
-grid mismatch persisted. Fully resident propagation and separate physical GPUs remain
+the solution for host processing. The CUDA path assembles DB1 and TR1 contributions per node in Rust,
+followed by spatial transport in triangle order and the diagonal
+refraction contribution per spectral bin. The host still orchestrates
+the kernels, converts action units and transfers intermediate matrices.
+(v) The CPU replay after sharing the source routine still matched all 60
+captured spectra. The supervised two-rank RTX 4090 run with source, transport and
+refraction assembly on CUDA matched both restarts and both model
+outputs against the fork on the 12-step and 60-step LIMON cases.
+The strict grid mismatch persisted.
+Fully resident propagation and separate physical GPUs remain
 unverified. The ledger keeps these paths at `translated`.
 
 Use the system MPI and 32-bit ParMETIS build in [VERSIONS.md](../../VERSIONS.md).
@@ -128,6 +176,39 @@ for f in restart restart001 out_grd out_pnt; do
     cmp "$case_dir/ref/$f.ww3" "$case_dir/cuda/$f.ww3"
 done
 cmp "$case_dir/ref/mod_def.ww3" "$case_dir/cuda/mod_def.ww3"
+```
+
+## Packed CUDA halo exchange
+
+The Rust CUDA runner packs outgoing spectra in the same peer and node
+order as the CPU exchange. One node can supply multiple peers. Each
+incoming node has a single owner. The runner calls MPI_Alltoallv with
+the original counts and unpacks received bins on the device before the
+next sweep. It builds the index maps once per partition solve. Only the
+halo crosses the host boundary between sweeps. The solver still transfers
+the full solution at the end of a step.
+
+(v) MetOcean 7.14 `92e2cf66`, LIMON, one step, two, three and four
+MPI ranks sharing one RTX 4090. All five files matched at every rank
+count. The grid and cold restart were shared inputs. The independent
+grid comparison above remains open. No timing claim.
+
+Use the CUDA build above. For each rank count prepare a fresh reference
+directory beside the input directory with the MetOcean grid, cold restart
+and shell namelist. Set the stop and final restart to `20100801 000010`.
+Set `bin` to the MetOcean executable directory and `port` to an empty
+sibling directory. Run under owner supervision.
+
+```bash
+set -eu
+(cd "$ref" && mpirun -n "$n" "$bin/ww3_shel")
+cp "$ref"/{ww3_shel.nml,mod_def.ww3,restart.ww3} "$port/"
+mpirun -n "$n" rust/target/release/cuda_shel \
+    rust/gpu-cuda/out/chaceon_sm89.cubin "$port"
+for f in mod_def restart out_grd out_pnt restart001; do
+    test -s "$port/$f.ww3"
+    cmp "$ref/$f.ww3" "$port/$f.ww3"
+done
 ```
 
 ## Scope

@@ -3,6 +3,7 @@
 //! Usage: cuda_shel <chaceon_smXX.cubin> <case directory>.
 mod bindings;
 mod cuda_pdlib;
+mod cuda_dist;
 use bindings::Which;
 use std::ffi::{CString, c_char, c_void};
 use std::ptr::null_mut;
@@ -21,6 +22,7 @@ unsafe extern "C" {
     fn cuModuleGetFunction(f: *mut Handle, module: Handle, name: *const c_char) -> i32;
     fn cuMemAlloc_v2(ptr: *mut u64, size: usize) -> i32;
     fn cuMemFree_v2(ptr: u64) -> i32;
+    fn cuMemsetD32_v2(dst: u64, value: u32, count: usize) -> i32;
     fn cuMemcpyHtoD_v2(dst: u64, src: *const c_void, size: usize) -> i32;
     fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, size: usize) -> i32;
     fn cuLaunchKernel(
@@ -78,12 +80,15 @@ impl Buffer {
 }
 
 struct Gpu {
+    exchange: Option<cuda_dist::Exchange>,
     module: Handle,
-    functions: [Handle; 3],
+    functions: [Handle; 4],
     implicit: [Buffer; 15],
-    transport: [Buffer; 12],
-    buffers: [Vec<Buffer>; 3],
+    transport: [Buffer; 15],
+    sources: [Buffer; 16],
+    buffers: [Vec<Buffer>; 4],
     tables: [bool; 3],
+    boundary_bound: bool,
     va: Buffer,
     xy: [u32; 3],
     dispatches: usize,
@@ -99,23 +104,25 @@ impl Gpu {
         );
         let path = CString::new(path).unwrap();
         let (mut ctx, mut module) = (null_mut(), null_mut());
-        let mut functions = [null_mut(); 3];
+        let mut functions = [null_mut(); 4];
         unsafe {
             check(cuInit(0));
             check(cuDevicePrimaryCtxRetain(&mut ctx, 0));
             check(cuCtxSetCurrent(ctx));
             check(cuModuleLoad(&mut module, path.as_ptr()));
-            for (f, name) in functions.iter_mut().zip([c"xyp3", c"ktp3", c"srce"]) {
+            for (f, name) in functions.iter_mut().zip([c"xyp3_dist", c"ktp3", c"srce", c"ulev"]) {
                 check(cuModuleGetFunction(f, module, name.as_ptr()));
             }
         }
         Self {
+            exchange: None,
             module,
             functions,
+            sources: std::array::from_fn(|_| Buffer::default()),
             transport: std::array::from_fn(|_| Buffer::default()),
             implicit: std::array::from_fn(|_| Buffer::default()),
-            buffers: [41, 26, 56].map(|n| (0..n).map(|_| Buffer::default()).collect()),
-            tables: [false; 3],
+            buffers: [45, 26, 56, 9].map(|n| (0..n).map(|_| Buffer::default()).collect()),
+            tables: [false; 3], boundary_bound: false,
             va: Buffer::default(),
             xy: [0; 3],
             dispatches: 0,
@@ -134,6 +141,12 @@ impl Gpu {
             ))
         };
         self.up += self.va.size;
+    }
+
+    fn zero_spectrum(&mut self, offset: usize, len: usize) {
+        let offset = offset * size_of::<f32>();
+        assert!(offset + len * size_of::<f32>() <= self.va.size);
+        unsafe { check(cuMemsetD32_v2(self.va.ptr + offset as u64, 0, len)) };
     }
 
     fn download(&mut self, va: &mut [f32]) {
@@ -182,7 +195,7 @@ impl Gpu {
             if k == 0 && i == 2 {
                 continue;
             }
-            let b = if i == [40, 14, 26][k] { &self.va } else { slot };
+            let b = if i == [40, 14, 26, 8][k] { &self.va } else { slot };
             assert_ne!(b.ptr, 0);
             words.push(b.ptr);
             if i == 0 || (k == 2 && i >= 26 && i != 53 && i != 54) {
@@ -195,7 +208,10 @@ impl Gpu {
             };
             words.push((b.size / width) as u64);
         }
-        assert_eq!(words.len(), [80, 51, 83][k]);
+        if k == 0 {
+            words.push(self.exchange.as_ref().map_or(0, |x| x.owned.ptr));
+        }
+        assert_eq!(words.len(), [89, 51, 83, 17][k]);
         let mut args: Vec<Handle> = words
             .iter_mut()
             .map(|x| std::ptr::from_mut(x).cast())
@@ -223,12 +239,14 @@ impl Gpu {
 impl Drop for Gpu {
     fn drop(&mut self) {
         unsafe {
+            drop(self.exchange.take());
             for b in self
                 .buffers
                 .iter()
                 .flatten()
                 .chain(&self.implicit)
                 .chain(&self.transport)
+                .chain(&self.sources)
                 .chain([&self.va])
             {
                 if b.ptr != 0 {
@@ -245,11 +263,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let cubin = args.next().expect("cubin");
     let dir = args.next().expect("case directory");
+    #[cfg(not(feature = "mpi"))]
+    for key in ["OMPI_COMM_WORLD_SIZE", "PMI_SIZE"] {
+        if std::env::var(key).ok().and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n > 1) {
+            panic!("build with cuda,mpi before launching multiple ranks");
+        }
+    }
     let (m, r) = read_case(&dir);
     let mut gpu = Gpu::new(&cubin);
     let par = ww3_host::shel::par::Par::init();
-    if par.size() > 1 {
-        assert_eq!(m.gtype, 3);
+    if par.size() > 1 && m.gtype != 3 {
+        ww3_host::shel::run_device_ranks(&m, r, &dir, &par, &mut gpu);
+    } else if par.size() > 1 {
         #[cfg(feature = "pdlib-mpi")]
         ww3_host::shel::implicit::run_distributed(&m, r, &dir, &par, &mut gpu);
         #[cfg(not(feature = "pdlib-mpi"))]

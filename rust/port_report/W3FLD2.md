@@ -16,4 +16,6 @@ CHACEON_SWITCH="$WW3_GPU/switches/switch_lab_gfs" \
   bash scripts/ww3_gpu_pair.sh "$WW3" "$GFS_BIN" default_20 light_2500 default_2500 storm_6
 ```
 
-Other grid geometries, timing and device execution remain unchecked ⚠.
+Other grid geometries and timing remain unchecked ⚠.
+
+(v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for CPU and CUDA comparisons.

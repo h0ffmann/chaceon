@@ -35,9 +35,11 @@ struct Gpu {
     xyp3: Pipe,
     ktp3: Pipe,
     srce: Pipe,
+    ulev: Pipe,
     va: Option<Buffer>,
     /// Tables that only need one upload, by pipeline.
     tables: [bool; 3],
+    boundary_bound: bool,
     dispatches: u64,
     /// `VA` bytes moved, host to device and device to host.
     up: u64,
@@ -112,9 +114,10 @@ impl Gpu {
                 .unwrap();
             let memory = instance.get_physical_device_memory_properties(phys);
             let module = device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).unwrap();
-            let xyp3 = pipe(&device, module, c"xyp3", 41);
+            let xyp3 = pipe(&device, module, c"xyp3_bnd", 45);
             let ktp3 = pipe(&device, module, c"ktp3", 26);
             let srce = pipe(&device, module, c"srce", 56);
+            let ulev = pipe(&device, module, c"ulev", 9);
             let pool = device
                 .create_command_pool(
                     &vk::CommandPoolCreateInfo::default()
@@ -128,7 +131,7 @@ impl Gpu {
                 .unwrap()[0];
             let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).unwrap();
             let queue = device.get_device_queue(family, 0);
-            Self { device, memory, queue, cmd, fence, xyp3, ktp3, srce, va: None, tables: [false; 3], dispatches: 0, up: 0, down: 0 }
+            Self { device, memory, queue, cmd, fence, xyp3, ktp3, srce, ulev, va: None, tables: [false; 3], boundary_bound: false, dispatches: 0, up: 0, down: 0 }
         }
     }
 
@@ -180,7 +183,7 @@ impl Gpu {
         }
     }
 
-    /// The one resident `VA`, bound into all three pipelines.
+    /// The one resident `VA`, bound into all four pipelines.
     fn va_bind(&mut self, size: usize) {
         if self.va.is_some() {
             return;
@@ -190,6 +193,7 @@ impl Gpu {
             Self::bind(&self.device, self.xyp3.set, 40, b.buffer, size);
             Self::bind(&self.device, self.ktp3.set, 14, b.buffer, size);
             Self::bind(&self.device, self.srce.set, 26, b.buffer, size);
+            Self::bind(&self.device, self.ulev.set, 8, b.buffer, size);
             self.va = Some(b);
         }
     }
@@ -199,6 +203,7 @@ impl Gpu {
             Which::Xyp3 => &mut self.xyp3,
             Which::Ktp3 => &mut self.ktp3,
             Which::Srce => &mut self.srce,
+            Which::Ulev => &mut self.ulev,
         }
     }
 
@@ -254,12 +259,22 @@ impl Gpu {
         self.up += size_of_val(va) as u64;
     }
 
+    fn zero_spectrum(&mut self, offset: usize, len: usize) {
+        let b = self.va.as_ref().unwrap();
+        let offset = offset * size_of::<Real>();
+        let bytes = len * size_of::<Real>();
+        assert!(offset + bytes <= b.size);
+        unsafe { b.map.add(offset).write_bytes(0, bytes) };
+    }
+
     fn download(&mut self, va: &mut [Real]) {
         let b = self.va.as_ref().unwrap();
         unsafe { std::ptr::copy_nonoverlapping(b.map, va.as_mut_ptr().cast::<u8>(), size_of_val(va)) };
         self.down += size_of_val(va) as u64;
     }
 }
+
+impl ww3_host::shel::DeviceExchange for Gpu {}
 
 fn main() {
     let mut args = std::env::args().skip(1);

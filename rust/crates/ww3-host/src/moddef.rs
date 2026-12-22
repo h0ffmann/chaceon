@@ -381,7 +381,7 @@ impl ModDef {
             }
         } else if gtype == 3 {
             // W3IOGR, UNGTYPE. Preserve double precision coordinates for IS_IN_UNGRID.
-            assert!(allow_mesh && m.is_ww3_gpu(), "unstructured grids require the PDLIB model reader");
+            assert!(allow_mesh, "unstructured grids require the PDLIB model reader");
             assert_eq!(ny, 1);
             assert_eq!(c.len(), 136, "unexpected PDLIB solver record");
             let mut mesh = crate::mesh::Mesh::default();

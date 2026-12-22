@@ -18,6 +18,7 @@ pub struct System<'a> {
 }
 
 pub struct Stop {
+    pub metocean: bool,
     pub max_iter: usize,
     pub difference: f64,
     pub percent: f64,
@@ -89,9 +90,11 @@ impl System<'_> {
                 }
                 let (mut total, mut diff) = (0., 0.);
                 for k in 0..ns {
-                    let new = (sum[k] / self.matrix[diag + k] as f64) as f32;
-                    total += new as f64;
-                    diff += va[p + k] as f64 - new as f64;
+                    let quotient = sum[k] / self.matrix[diag + k] as f64;
+                    let new = quotient as f32;
+                    let comparison = if stop.metocean { quotient } else { new as f64 };
+                    total += comparison;
+                    diff += va[p + k] as f64 - comparison;
                     va[p + k] = new;
                 }
                 let change = if total > 0. { diff.abs() / total } else { 0. };
@@ -147,11 +150,11 @@ pub fn wavnu3(si: f32, h: f32) -> (f32, f32) {
 /// complete before any of its values change. Lane zero sums in WW3 order.
 /// # Safety
 /// All lanes in a block must call with the same buffers and a block barrier.
-/// config has six words (n, ns, nth, max_iter, dt bits, sweep), limits has
+/// config has seven words (n, ns, nth, max_iter, dt bits, sweep, MetOcean flag), limits has
 /// two doubles. CSR offsets have n+1 entries, columns and matrix have one
 /// index and ns values per entry. Each node has ns values in va, rhs and
 /// cad, nth directions and one area, wet, diagonal and done value. Scratch
-/// next holds ns floats. result is a single shared word.
+/// next holds ns doubles. result is a single shared word.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn solve_block(
@@ -168,7 +171,7 @@ pub unsafe fn solve_block(
     cad: *const f32,
     va: *mut f32,
     done: *mut u32,
-    next: *mut f32,
+    next: *mut f64,
     result: *mut u32,
     lane: usize,
     stride: usize,
@@ -183,6 +186,7 @@ pub unsafe fn solve_block(
         // Zero runs the complete partition locally. MPI ranks launch one
         // sweep at a time and exchange only interface columns between launches.
         let sweep = *config.add(5);
+        let metocean = *config.add(6) != 0;
         let mut i = lane;
         while sweep <= 1 && i < n {
             done.add(i).write_volatile((*wet.add(i) == 0) as u32);
@@ -222,8 +226,12 @@ pub unsafe fn solve_block(
                         sum -= scale
                             * (*cad.add(after) as f64).min(0.)
                             * va.add(after).read_volatile() as f64;
-                        next.add(k)
-                            .write_volatile((sum / *matrix.add(diag + k) as f64) as f32);
+                        let quotient = sum / *matrix.add(diag + k) as f64;
+                        next.add(k).write_volatile(if metocean {
+                            quotient
+                        } else {
+                            quotient as f32 as f64
+                        });
                         k += stride;
                     }
                     barrier();
@@ -231,7 +239,7 @@ pub unsafe fn solve_block(
                         let (mut total, mut diff) = (0f64, 0f64);
                         let mut k = 0;
                         while k < ns {
-                            let new = next.add(k).read_volatile() as f64;
+                            let new = next.add(k).read_volatile();
                             total += new;
                             diff += va.add(p + k).read_volatile() as f64 - new;
                             k += 1;
@@ -242,7 +250,8 @@ pub unsafe fn solve_block(
                     barrier();
                     k = lane;
                     while k < ns {
-                        va.add(p + k).write_volatile(next.add(k).read_volatile());
+                        va.add(p + k)
+                            .write_volatile(next.add(k).read_volatile() as f32);
                         k += stride;
                     }
                     barrier();
@@ -355,4 +364,84 @@ pub fn transport_coefficients(
     let kp = k.map(|x| x.max(0.));
     let delta: [f32; 3] = core::array::from_fn(|i| ((cr[i] - kp[i]) as f64 / den as f64) as f32);
     (kp, delta)
+}
+
+/// Parameters for the static-depth ST0 DB1 TR1 implicit source contribution.
+#[repr(C)]
+pub struct SourceParams {
+    pub nk: i32,
+    pub nth: i32,
+    pub sdbc1: f32,
+    pub sdbc2: f32,
+    pub fdonly: u32,
+    pub fte: f32,
+    pub ftf: f32,
+    pub ftwn: f32,
+}
+
+/// Assemble DB1 and TR1, in that order, for one node.
+#[allow(clippy::too_many_arguments)]
+pub fn source_node(
+    p: &SourceParams,
+    sig: &[f32],
+    dden: &[f32],
+    a: &[f32],
+    cg: &[f32],
+    wn: &[f32],
+    depth: f32,
+    sidt: f32,
+    clat: f32,
+    scratch: &mut [f32],
+    diag: &mut [f32],
+    rhs: &mut [f32],
+) {
+    use crate::{
+        spr1::{Spr1Params, w3spr1},
+        srce::{SrceParams, SrceTables, w3sdb1},
+        str1::w3str1,
+    };
+    let ns = (p.nk * p.nth) as usize;
+    let params = SrceParams {
+        nk: p.nk,
+        nth: p.nth,
+        nspec: ns as i32,
+        sdbc1: p.sdbc1,
+        sdbc2: p.sdbc2,
+        fdonly: p.fdonly,
+        spr: crate::sin4::Spr4Params {
+            fte: p.fte,
+            ftf: p.ftf,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mean = Spr1Params {
+        nk: p.nk,
+        nth: p.nth,
+        fte: p.fte,
+        ftf: p.ftf,
+        ftwn: p.ftwn,
+    };
+    let tables = SrceTables {
+        sig,
+        dden,
+        ..Default::default()
+    };
+    let (db, scratch) = scratch.split_at_mut(ns);
+    let (dd, work) = scratch.split_at_mut(ns);
+    let avg = w3spr1(&mean, sig, dden, a, cg, wn, work, 0, 0, 0);
+    w3str1(&params, &tables, a, cg, wn, depth, 0, 0, work, 0);
+    db.fill(0.);
+    dd.fill(0.);
+    w3sdb1(
+        &params, a, depth, avg.emean, avg.fmean, avg.wnmean, db, dd, 0,
+    );
+    for s in 0..ns {
+        let jac = clat / cg[s / p.nth as usize];
+        for (v, d) in [(db[s] * jac, dd[s].min(0.)), (work[s] * jac, work[ns + s])] {
+            let (v, d) = if v > 0. { (2. * v, -d) } else { (-v, 2. * d) };
+            rhs[s] += sidt * v;
+            diag[s] -= sidt * d;
+        }
+    }
 }

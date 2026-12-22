@@ -26,3 +26,39 @@ with its name: `WN`, `USP` and the rest.
   lost. It is translated as written.
 - gfortran joins `COS(UD)` and `SIN(UD)` into one `sincosf`.
 - `ESIG**4.` has a real exponent, so `CALC_WBT` keeps `powf`.
+
+## Homogeneous wind and rank-local vector groups
+
+(v) With ww3-gpu's Fortran path at `5123f40d` and the homogeneous
+`ww3_tp2.15` winds, the first difference was byte 15946 of
+`out_grd.ww3`, the first MXE value. The point file and final restart
+already matched. In `model/src/w3iogomd.F90:1714,1732-1744`, the optimized
+build calls four-lane sine and cosine across JSEA. Rust now uses the
+corresponding glibc 2.44 lane arithmetic from ww3-gpu's
+`kokkos/tools/libm_bits/glibc_mathf.hpp:505-556` and scalar calls for
+the remainder. The six-hour single-rank CPU replay matched the grid,
+both restarts and both output files.
+
+(v) With two ranks, W3UINI also needs the local JSEA and NSEAL for EXP
+(`model/src/w3updtmd.F90:1225-1238`). Using the global count first
+changed HS at byte 11478. With local counts the CPU run matched
+`out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3` with two and five
+ranks. Five ranks give uneven ownership of the 276 sea points.
+
+Use the matching `switch_lab_shrd` or `switch_lab_mpi` build. For the
+short MPI run, apply `scripts/tp215_wind.sed` to the regtest shell
+namelist and set DOMAIN%STOP and the restart date to `20140310 000100`.
+Keep the forcing dates unchanged. Use a fresh reference directory beside
+the regtest input folder and the grid and cold restart from that build.
+
+```bash
+objdump -d --disassemble=__w3iogomd_MOD_w3outg "$bin/ww3_shel" | grep -E 'sinf|cosf'
+objdump -d --disassemble=__w3updtmd_MOD_w3uini "$bin/ww3_shel" | grep expf
+bash scripts/ww3_gpu_pair.sh "$fork" "$serial_bin" tp2.15
+(cd "$ref" && mpirun -n "$n" "$bin/ww3_shel")
+cp "$ref"/{mod_def.ww3,restart.ww3,ww3_shel.nml} "$cpu/"
+mpirun -n "$n" "$release/ww3_shel" "$cpu"
+for f in out_grd out_pnt restart001; do
+    cmp "$ref/$f.ww3" "$cpu/$f.ww3" || exit 1
+done
+```

@@ -296,8 +296,7 @@ pub struct Xyp3Work<'a> {
     pub fla: &'a mut [Real],
 }
 
-/// What `W3XYP3` does at the end of each sub-step, its section 3.c. A trait rather than an argument of
-/// `Xyp3Tables`, so the device entry points, which take no boundary input, keep their bindings.
+/// What `W3XYP3` does at the end of each sub-step, its section 3.c.
 pub trait Xyp3Boundary: Copy {
     fn update(self, p: &Xyp3Params, t: &Xyp3Tables, ik: i32, isp: i32, ntloc: i32, itloc: i32, dtg: Real, oq: usize, vq: &mut [Real]);
 }
@@ -315,6 +314,7 @@ impl Xyp3Boundary for NoBoundary {
 /// both `REAL`. `bbpi0` and `bbpin` are `BBPI0(NSPEC,0:NBI)`, and `isbpi` is `ISBPI(1:NBI)`.
 #[derive(Clone, Copy)]
 pub struct Xyp3Bnd<'a> {
+    pub enabled: bool,
     pub t0: Real,
     pub t0n: Real,
     pub nspec: usize,
@@ -325,6 +325,7 @@ pub struct Xyp3Bnd<'a> {
 
 impl Xyp3Boundary for Xyp3Bnd<'_> {
     fn update(self, p: &Xyp3Params, t: &Xyp3Tables, ik: i32, isp: i32, ntloc: i32, itloc: i32, dtg: Real, oq: usize, vq: &mut [Real]) {
+        if !self.enabled { return; }
         let mut rd1 = self.t0 - dtg * (ntloc - itloc) as Real / ntloc as Real;
         let mut rd2 = self.t0n;
         if rd2 > 0.001 {
