@@ -60,3 +60,8 @@ for f in mod_def restart restart001 out_grd out_pnt; do
     cmp "$ref/$f.ww3" "$port/$f.ww3"
 done
 ```
+
+(v) Dated homogeneous ice cases built with the ww3-gpu IC1/IS1 and IC4
+method 1 switch combinations also passed the same five comparisons
+on an RTX 4090. Those runs used the 36-hour `ww3_ts1` forecasts from PR #27 with their original dated concentration
+and ice parameter inputs.
