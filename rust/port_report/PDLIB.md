@@ -119,7 +119,7 @@ the kernels, converts action units and transfers intermediate matrices.
 (v) The CPU replay after sharing the source routine still matched all 60
 captured spectra. The supervised two-rank RTX 4090 run with source, transport and
 refraction assembly on CUDA matched both restarts and both model
-outputs against the fork on the 12-step LIMON case.
+outputs against the fork on the 12-step and 60-step LIMON cases.
 The strict grid mismatch persisted.
 Fully resident propagation and separate physical GPUs remain
 unverified. The ledger keeps these paths at `translated`.
