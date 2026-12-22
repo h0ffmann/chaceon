@@ -27,6 +27,14 @@ impl Device for Gpu {
         self.download(va);
     }
 
+    fn va_zero(&mut self, offset: usize, len: usize) {
+        self.zero_spectrum(offset, len);
+    }
+
+    fn invalidate_ice_tables(&mut self) {
+        self.tables.fill(false);
+    }
+
     fn whitecap_read(&mut self, w: &mut [Real]) {
         if self.tables[2] {
             self.get(Which::Srce, 50, w);
@@ -125,7 +133,9 @@ impl Device for Gpu {
             for (i, b) in tables {
                 self.put(w, i, b);
             }
-            self.scratch(w, 27, n * size_of::<SrceOut>());
+            // Source threads skip inactive points. Retain host diagnostics
+            // when an ice update changes the active mask.
+            self.put(w, 27, bytes(out));
             for i in 28..46 {
                 self.scratch(w, i, n * nspec * 4);
             }

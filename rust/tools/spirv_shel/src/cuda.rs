@@ -139,6 +139,12 @@ impl Gpu {
         self.up += self.va.size;
     }
 
+    fn zero_spectrum(&mut self, offset: usize, len: usize) {
+        let offset = offset * size_of::<f32>();
+        assert!(offset + len * size_of::<f32>() <= self.va.size);
+        unsafe { check(cuMemsetD32_v2(self.va.ptr + offset as u64, 0, len)) };
+    }
+
     fn download(&mut self, va: &mut [f32]) {
         self.va.read(va);
         self.down += size_of_val(va);
