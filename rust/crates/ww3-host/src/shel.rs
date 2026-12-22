@@ -444,7 +444,7 @@ fn w3uice(
         *st2 += mi;
     }
     if let Some(d) = device {
-        d.invalidate_ice_tables();
+        d.invalidate_grid_tables();
     }
 }
 
@@ -462,6 +462,7 @@ fn w3ulev(
     cg: &mut [Real],
     mapsta: &mut [i32],
     mapst2: &mut [i32],
+    device: Option<&mut dyn Device>,
 ) {
     const KDMAX: Real = 4.;
     const RDKMIN: Real = 0.05;
@@ -474,6 +475,8 @@ fn w3ulev(
         *st2 -= 2 * d;
     }
     let dwo = dw.to_vec();
+    // 0 keeps a column, 1 clears it on a wet/dry transition, 2 redistributes it.
+    let mut resident = device.map(|d| (d, vec![0i32; nsea], wn.to_vec(), cg.to_vec()));
     for isea in 1..=nsea {
         s.wlv[isea] = f.fan[field_cell(m, isea)];
         dw[isea] = (0f32).max(s.wlv[isea] - m.zb[isea - 1]);
@@ -501,6 +504,7 @@ fn w3ulev(
         let sp = nspec * isea;
         if s.wlv[isea] - m.zb[isea - 1] <= 0. {
             if mapdry[c] == 0 {
+                if let Some((_, actions, _, _)) = &mut resident { actions[isea - 1] = 1; }
                 s.va[sp..sp + nspec].fill(0.);
                 mapdry[c] = 1;
                 mapsta[c] = -mapsta[c].abs();
@@ -509,6 +513,7 @@ fn w3ulev(
         }
         if mapdry[c] == 1 {
             mapdry[c] = 0;
+            if let Some((_, actions, _, _)) = &mut resident { actions[isea - 1] = 1; }
             s.va[sp..sp + nspec].fill(0.);
             s.ust[isea] = 0.05;
             if mapst2[c] == 0 {
@@ -518,6 +523,10 @@ fn w3ulev(
         }
         let rdk = (wno[1] - wn[1 + w]).abs() / dwn[1];
         if rdk < RDKMIN || mapsta[c] < 0 {
+            continue;
+        }
+        if let Some((_, actions, _, _)) = &mut resident {
+            actions[isea - 1] = 2;
             continue;
         }
         for ik in 1..=nk {
@@ -583,6 +592,11 @@ fn w3ulev(
                 }
             }
         }
+    }
+    if let Some((d, actions, old_wn, old_cg)) = resident {
+        let params = ww3_kernels::ulev::Level { nth: m.nth as u32, nk: m.nk as u32, fachfa: m.fachfa };
+        d.ulev(&params, &actions, &m.dsip, &old_wn, &old_cg, wn, cg);
+        d.invalidate_grid_tables();
     }
     for (st2, d) in mapst2.iter_mut().zip(&mapdry) {
         *st2 += 2 * d;
@@ -939,7 +953,10 @@ pub trait Device {
     fn va_write(&mut self, va: &[Real]);
     fn va_read(&mut self, va: &mut [Real]);
     fn va_zero(&mut self, offset: usize, len: usize);
-    fn invalidate_ice_tables(&mut self);
+    fn invalidate_grid_tables(&mut self);
+    #[allow(clippy::too_many_arguments)]
+    fn ulev(&mut self, p: &ww3_kernels::ulev::Level, action: &[i32], dsip: &[Real], old_wn: &[Real],
+            old_cg: &[Real], wn: &[Real], cg: &[Real]);
     fn whitecap_read(&mut self, w: &mut [Real]);
     fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize, bnd: Option<ww3_kernels::pro3::Xyp3Bnd<'_>>);
     #[allow(clippy::too_many_arguments)]
@@ -1045,8 +1062,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
         assert!(r.ice_params[0].is_some(), "IC1 requires ICE_PARAM1");
     }
     let tables = m.tables(&t);
-    // W3ULEV changes WN, CG and VA between kernels. The device path needs those updates.
-    assert!(device.is_none() || r.level.is_none(), "water levels are not implemented on a device");
 
     // W3INIT.
     let (mut mapsta, mut mapst2) = unpack(&m.maptmp);
@@ -1404,7 +1419,16 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
                 if let Some(f) = r.level.as_ref().filter(|_| dtl0 != 0.) {
                     if s.tlev[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dtl0 {
-                        w3ulev(m, &disp, f, &mut s, &mut dw, &mut wn, &mut cg, &mut mapsta, &mut mapst2);
+                        let dev = device.as_mut().map(|d| &mut **d as &mut dyn Device);
+                        w3ulev(m, &disp, f, &mut s, &mut dw, &mut wn, &mut cg, &mut mapsta, &mut mapst2, dev);
+                        if device.is_some() {
+                            for isea in 1..=nsea {
+                                let start = nk2 * isea + 1;
+                                let to = (isea - 1) * nk..isea * nk;
+                                wn1[to.clone()].copy_from_slice(&wn[start..start + nk]);
+                                cg1[to].copy_from_slice(&cg[start..start + nk]);
+                            }
+                        }
                         ugdtupdate = true;
                         cflxy.fill(0.);
                         dtl0 = 0.;

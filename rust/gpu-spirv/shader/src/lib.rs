@@ -841,3 +841,20 @@ pub fn flx3(
     }
     out[point] = ww3_kernels::flx3::w3flx3(p, ewn1, &input[point]);
 }
+
+#[spirv(compute(threads(64)))]
+#[allow(clippy::too_many_arguments)]
+pub fn ulev(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] p: &ww3_kernels::ulev::Level,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] action: &[i32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 2)] dsip: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 3)] old_wn: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 4)] old_cg: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 5)] wn: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 6)] cg: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 7)] ta: &mut [Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 8)] va: &mut [Real],
+) {
+    ww3_kernels::ulev::remap(p, id.x as usize, action, dsip, old_wn, old_cg, wn, cg, ta, va);
+}
