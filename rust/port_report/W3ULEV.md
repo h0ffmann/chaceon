@@ -1,10 +1,10 @@
 # W3ULEV, W3UICE: water levels and ice concentration in a run
 
 `shel.rs` translates `W3ULEV` (`model/src/w3updtmd.F90:2012-2539` at `92e2cf66`) and `W3UICE` (`:1755-1998`) for `IC0`, with
-the scalar inputs `W3FLDH` and `W3FLDG` give them. `grid.rs` has the ice part of `W3UTRN`. Host only, no kernel.
+the scalar inputs `W3FLDH` and `W3FLDG` give them. `grid.rs` has the ice part of `W3UTRN`. The host computes the ice and water level updates.
 
-**Status: `host`.** Nothing ran on a GPU ⚠: `ww3_shel` refuses both on a device, because they change `VA`, `WN` and `CG`
-between the kernels.
+**Status: `host`.** The CUDA runner applies ice transitions to resident spectra and refreshes the
+propagation tables and source mask. The device runner still rejects water level inputs.
 
 ## Result
 
@@ -27,7 +27,7 @@ with `CICE0 < CICEN`, linear and exponential, both together, homogeneous input, 
 
 - `RD2` in `W3ULEV` is read unset when no old wavenumber reaches the new first one. Rust keeps the value of the point
   before, which is not proved to be what that stack slot holds ⚠.
-- Icebergs (`ISI`), `TRFLAG` 1 and 2, `IC1` to `IC5`, tides.
+- Icebergs (`ISI`), `TRFLAG` 1 and 2, tides. The dated CUDA runs below cover only specific ice switches.
 
 ## Timing
 
