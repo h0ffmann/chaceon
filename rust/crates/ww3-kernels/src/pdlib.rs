@@ -297,3 +297,62 @@ pub unsafe fn solve_block(
         }
     }
 }
+
+#[repr(C)]
+pub struct Cell {
+    pub nodes: [usize; 3],
+    pub normal: [[f32; 2]; 3],
+    pub third: f32,
+    pub reserved: u32,
+    pub entries: [[usize; 3]; 3],
+}
+
+/// Per-element transport coefficients for one spectral bin.
+/// WW3@c0eacbc4 model/src/w3profsmd_pdlib.F90:3531-3787.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn transport_coefficients(
+    cell: &Cell,
+    s: usize,
+    nth: usize,
+    nk: usize,
+    cg: &[f32],
+    clats: &[f32],
+    ecos: &[f32],
+    esin: &[f32],
+) -> ([f32; 3], [f32; 3]) {
+    use crate::constants::{DERA, RADIUS};
+    let t = cell.nodes;
+    let normal = cell.normal;
+    let fac = 1. / (DERA * RADIUS);
+    let sixth = 1_f32 / 6.;
+    let k = s / nth + 1;
+    let j = s % nth;
+    let c = fac * ecos[j];
+    let h = fac * esin[j];
+    let v = t.map(|i| {
+        let cg = cg[i * (nk + 2) + k];
+        [c * cg / clats[i], h * cg]
+    });
+    let flux = |i: usize, l: usize| (v[l][0] * normal[i][0] + v[l][1] * normal[i][1]) as f64;
+    let (a, b, d, e, g, h) = (
+        flux(0, 1),
+        flux(0, 2),
+        flux(1, 2),
+        flux(1, 0),
+        flux(2, 0),
+        flux(2, 1),
+    );
+    let cr = [
+        2. * g + h + d + 2. * e,
+        2. * h + 2. * a + b + g,
+        2. * b + 2. * d + e + a,
+    ]
+    .map(|x| (-(sixth as f64) * x) as f32);
+    let l = |q: usize| sixth * (v[0][q] + v[1][q] + v[2][q]);
+    let k = normal.map(|r| l(0) * r[0] + l(1) * r[1]);
+    let den = (k[0].min(0.) + k[1].min(0.) + k[2].min(0.)).min(-f32::MIN_POSITIVE);
+    let kp = k.map(|x| x.max(0.));
+    let delta: [f32; 3] = core::array::from_fn(|i| ((cr[i] - kp[i]) as f64 / den as f64) as f32);
+    (kp, delta)
+}

@@ -59,6 +59,15 @@ namelists and change the stop and final restart times to
 `20100801 000100` in both shell namelists. Regenerate each grid,
 cold restart and forecast before repeating the comparisons.
 
+## MetOcean 7.14 reference
+
+(v) The PDLIB switch builds at the MetOcean pin `92e2cf66`. Its file
+headers differ from fork `c0eacbc4`. The LIMON grid and restart start
+with versions `2021-08-06` and `2021-05-28` on MetOcean, compared with
+`2024-11-25` and `2024-04-26` on the fork. The MetOcean solver also
+reaches its 1,000-sweep limit on steps where the fork converges earlier.
+The fork results below do not establish MetOcean parity.
+
 ## MPI and CUDA
 
 (v) On 2026-12-21 the 60-step LIMON case at WW3@c0eacbc4 gave identical
@@ -78,14 +87,19 @@ same system ParMETIS partitioner as WW3, with seed 15 and one-based
 indices. The Rust solver updates owned nodes in global order, exchanges
 neighbor spectra after each sweep and sums integer convergence counts
 across ranks. Only rank zero writes output. Every rank retains a copy
-of the mesh and assembles the matrix on the CPU.
+of the mesh.
 
 One CUDA block processes a partition. Threads solve spectral bins in
 parallel. One lane accumulates signed changes in WW3 order. With MPI,
 only halo columns move between host and device between sweeps. Each
 step transfers the assembled system and spectrum to the GPU and returns
-the solution for host processing. This is a device solver with host
-assembly. Fully resident propagation and separate physical GPUs remain
+the solution for host processing. In the current CUDA path the spatial transport contribution to
+the matrix and right-hand side is assembled on the GPU. Each spectral
+bin visits triangles in their original order. Source and refraction
+assembly remain on the CPU, with an intermediate matrix transfer at the
+transport boundary. (v) The shorter DTMAX=5 replay matched the four
+solver files at one and two CUDA ranks against the same fork. The strict
+grid mismatch persisted. Fully resident propagation and separate physical GPUs remain
 unverified. The ledger keeps these paths at `translated`.
 
 Use the system MPI and 32-bit ParMETIS build in [VERSIONS.md](../../VERSIONS.md).

@@ -81,6 +81,7 @@ struct Gpu {
     module: Handle,
     functions: [Handle; 3],
     implicit: [Buffer; 15],
+    transport: [Buffer; 12],
     buffers: [Vec<Buffer>; 3],
     tables: [bool; 3],
     va: Buffer,
@@ -111,6 +112,7 @@ impl Gpu {
         Self {
             module,
             functions,
+            transport: std::array::from_fn(|_| Buffer::default()),
             implicit: std::array::from_fn(|_| Buffer::default()),
             buffers: [41, 26, 56].map(|n| (0..n).map(|_| Buffer::default()).collect()),
             tables: [false; 3],
@@ -226,6 +228,7 @@ impl Drop for Gpu {
                 .iter()
                 .flatten()
                 .chain(&self.implicit)
+                .chain(&self.transport)
                 .chain([&self.va])
             {
                 if b.ptr != 0 {

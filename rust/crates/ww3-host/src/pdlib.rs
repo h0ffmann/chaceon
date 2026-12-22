@@ -2,6 +2,7 @@
 //! Regional PDLIB at WW3@c0eacbc4.
 use crate::moddef::ModDef;
 use ww3_kernels::constants::{DERA, RADIUS};
+use ww3_kernels::pdlib::{Cell, transport_coefficients};
 
 /// Storage reused across all implicit steps of one grid.
 pub struct Workspace {
@@ -13,7 +14,7 @@ pub struct Workspace {
 
 pub struct Domain {
     area: Vec<f32>,
-    wet: Vec<u8>,
+    pub wet: Vec<u8>,
     pub depth: Vec<f32>,
     pub cg: Vec<f32>,
     pub wn: Vec<f32>,
@@ -21,14 +22,8 @@ pub struct Domain {
     offsets: Vec<i32>,
     columns: Vec<i32>,
     diagonal: Vec<i32>,
-    cells: Vec<Cell>,
-    directions: Vec<u8>,
-}
-struct Cell {
-    nodes: [usize; 3],
-    normal: [[f32; 2]; 3],
-    third: f32,
-    entries: [[usize; 3]; 3],
+    pub cells: Vec<Cell>,
+    pub directions: Vec<u8>,
 }
 impl Domain {
     // PDLIB/yowpdlibmain.F90:1356-1417 and w3triamd.F90:2021-2156.
@@ -113,6 +108,7 @@ impl Domain {
                 nodes: t,
                 normal,
                 third,
+                reserved: 0,
                 entries,
             });
         }
@@ -162,6 +158,9 @@ impl Domain {
 }
 
 impl Domain {
+    pub fn status<'a>(m: &'a ModDef) -> &'a [i16] {
+        &m.mesh.as_ref().unwrap().status
+    }
     // calcARRAY_JACOBI_VEC, w3profsmd_pdlib.F90:3531-3787.
     // Iterate elements in their original order for each row's additions.
     fn transport(&self, m: &ModDef, dt: f32, va: &[f32], matrix: &mut [f32], rhs: &mut [f32]) {
@@ -169,42 +168,12 @@ impl Domain {
         let nk = m.nk as usize;
         let ns = nth * nk;
         let status = &m.mesh.as_ref().unwrap().status;
-        let fac = 1. / (DERA * RADIUS);
-        let sixth = 1_f32 / 6.;
         for cell in &self.cells {
             let t = cell.nodes;
-            let normal = cell.normal;
             for s in 0..ns {
-                let k = s / nth + 1;
                 let j = s % nth;
-                let c = fac * m.ecos[j];
-                let h = fac * m.esin[j];
-                let v = t.map(|i| {
-                    let cg = self.cg[i * (nk + 2) + k];
-                    [c * cg / m.clats[i], h * cg]
-                });
-                let flux =
-                    |i: usize, l: usize| (v[l][0] * normal[i][0] + v[l][1] * normal[i][1]) as f64;
-                let (a, b, d, e, g, h) = (
-                    flux(0, 1),
-                    flux(0, 2),
-                    flux(1, 2),
-                    flux(1, 0),
-                    flux(2, 0),
-                    flux(2, 1),
-                );
-                let cr = [
-                    2. * g + h + d + 2. * e,
-                    2. * h + 2. * a + b + g,
-                    2. * b + 2. * d + e + a,
-                ]
-                .map(|x| (-(sixth as f64) * x) as f32);
-                let l = |q: usize| sixth * (v[0][q] + v[1][q] + v[2][q]);
-                let k = normal.map(|r| l(0) * r[0] + l(1) * r[1]);
-                let den = (k[0].min(0.) + k[1].min(0.) + k[2].min(0.)).min(-f32::MIN_POSITIVE);
-                let kp = k.map(|x| x.max(0.));
-                let delta: [f32; 3] =
-                    std::array::from_fn(|i| ((cr[i] - kp[i]) as f64 / den as f64) as f32);
+                let (kp, delta) =
+                    transport_coefficients(cell, s, nth, nk, &self.cg, &m.clats, &m.ecos, &m.esin);
                 for i in 0..3 {
                     let ip = t[i];
                     let p = ip * ns + s;
@@ -366,7 +335,7 @@ impl Domain {
             let ip = i / ns;
             *v = *v / self.cg[ip * (nk + 2) + 1 + i % ns / nth] * m.clats[ip];
         }
-        self.transport(m, dt, va, mat, rhs);
+        backend.transport(self, m, dt, va, mat, rhs);
         self.refract(dt, mat);
         let sys = System {
             nth,
@@ -396,6 +365,17 @@ pub trait Halo: ww3_kernels::pdlib::Exchange {
     fn incoming(&self) -> &[usize];
 }
 pub trait Solver {
+    fn transport(
+        &mut self,
+        d: &Domain,
+        m: &ModDef,
+        dt: f32,
+        va: &[f32],
+        matrix: &mut [f32],
+        rhs: &mut [f32],
+    ) {
+        d.transport(m, dt, va, matrix, rhs);
+    }
     fn writer(&self) -> bool {
         true
     }

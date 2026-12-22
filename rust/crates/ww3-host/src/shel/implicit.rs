@@ -409,6 +409,17 @@ mod distributed {
         pub(super) solver: &'a mut dyn crate::pdlib::Solver,
     }
     impl crate::pdlib::Solver for Rank<'_, '_> {
+        fn transport(
+            &mut self,
+            d: &Domain,
+            m: &ModDef,
+            dt: f32,
+            va: &[f32],
+            matrix: &mut [f32],
+            rhs: &mut [f32],
+        ) {
+            self.solver.transport(d, m, dt, va, matrix, rhs);
+        }
         fn writer(&self) -> bool {
             self.dist.par.rank() == 0
         }

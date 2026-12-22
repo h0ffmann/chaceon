@@ -3,6 +3,71 @@
 use super::*;
 
 impl ww3_host::pdlib::Solver for Gpu {
+    fn transport(
+        &mut self,
+        d: &ww3_host::pdlib::Domain,
+        m: &ww3_host::moddef::ModDef,
+        dt: f32,
+        va: &[f32],
+        matrix: &mut [f32],
+        rhs: &mut [f32],
+    ) {
+        use bindings::bytes;
+        let config = [
+            m.nth as u32,
+            m.nk as u32,
+            d.wet.len() as u32,
+            d.cells.len() as u32,
+            dt.to_bits(),
+        ];
+        for (buf, data) in self.transport.iter_mut().zip([
+            bytes(&config),
+            bytes(&d.cells),
+            bytes(&d.cg),
+            bytes(&m.clats),
+            bytes(&m.ecos),
+            bytes(&m.esin),
+            &d.wet,
+            &d.directions,
+            bytes(ww3_host::pdlib::Domain::status(m)),
+            bytes(va),
+            bytes(matrix),
+            bytes(rhs),
+        ]) {
+            buf.write(data);
+        }
+        let mut args = self
+            .transport
+            .each_mut()
+            .map(|b| std::ptr::from_mut(&mut b.ptr).cast());
+        let mut fun = null_mut();
+        unsafe {
+            check(cuModuleGetFunction(
+                &mut fun,
+                self.module,
+                c"pdlib_transport".as_ptr(),
+            ));
+            check(cuLaunchKernel(
+                fun,
+                (config[0] * config[1]).div_ceil(128),
+                1,
+                1,
+                128,
+                1,
+                1,
+                0,
+                null_mut(),
+                args.as_mut_ptr(),
+                null_mut(),
+            ));
+            check(cuCtxSynchronize());
+        }
+        self.transport[10].read(matrix);
+        self.transport[11].read(rhs);
+        self.dispatches += 1;
+        self.up += size_of_val(va);
+    }
+
     fn partition(
         &mut self,
         s: &ww3_kernels::pdlib::System,
