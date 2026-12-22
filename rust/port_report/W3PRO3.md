@@ -177,7 +177,8 @@ done
 ```
 
 (v) The short homogeneous-wind replay in [W3OUTG](W3OUTG.md#homogeneous-wind-and-rank-local-vector-groups)
-matched both MetOcean 7.14 `92e2cf66` and the fork `5123f40d` on CPU and
+matched MetOcean 7.14 `92e2cf66` and the ww3-gpu Fortran builds at
+`c0eacbc4` and `5123f40d` on CPU and
 CUDA at two and five ranks. Run the structured MPI
 commands above with that case's one-minute stop and final restart. Both
 rank counts matched the entire gridded, point and restart files. The
