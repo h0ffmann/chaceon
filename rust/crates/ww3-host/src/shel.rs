@@ -444,7 +444,7 @@ fn w3uice(
         *st2 += mi;
     }
     if let Some(d) = device {
-        d.invalidate_ice_tables();
+        d.invalidate_grid_tables();
     }
 }
 
@@ -462,6 +462,7 @@ fn w3ulev(
     cg: &mut [Real],
     mapsta: &mut [i32],
     mapst2: &mut [i32],
+    device: Option<&mut dyn Device>,
 ) {
     const KDMAX: Real = 4.;
     const RDKMIN: Real = 0.05;
@@ -474,6 +475,8 @@ fn w3ulev(
         *st2 -= 2 * d;
     }
     let dwo = dw.to_vec();
+    // 0 keeps a column, 1 clears it on a wet/dry transition, 2 redistributes it.
+    let mut resident = device.map(|d| (d, vec![0i32; nsea], wn.to_vec(), cg.to_vec()));
     for isea in 1..=nsea {
         s.wlv[isea] = f.fan[field_cell(m, isea)];
         dw[isea] = (0f32).max(s.wlv[isea] - m.zb[isea - 1]);
@@ -501,6 +504,7 @@ fn w3ulev(
         let sp = nspec * isea;
         if s.wlv[isea] - m.zb[isea - 1] <= 0. {
             if mapdry[c] == 0 {
+                if let Some((_, actions, _, _)) = &mut resident { actions[isea - 1] = 1; }
                 s.va[sp..sp + nspec].fill(0.);
                 mapdry[c] = 1;
                 mapsta[c] = -mapsta[c].abs();
@@ -509,6 +513,7 @@ fn w3ulev(
         }
         if mapdry[c] == 1 {
             mapdry[c] = 0;
+            if let Some((_, actions, _, _)) = &mut resident { actions[isea - 1] = 1; }
             s.va[sp..sp + nspec].fill(0.);
             s.ust[isea] = 0.05;
             if mapst2[c] == 0 {
@@ -518,6 +523,10 @@ fn w3ulev(
         }
         let rdk = (wno[1] - wn[1 + w]).abs() / dwn[1];
         if rdk < RDKMIN || mapsta[c] < 0 {
+            continue;
+        }
+        if let Some((_, actions, _, _)) = &mut resident {
+            actions[isea - 1] = 2;
             continue;
         }
         for ik in 1..=nk {
@@ -583,6 +592,11 @@ fn w3ulev(
                 }
             }
         }
+    }
+    if let Some((d, actions, old_wn, old_cg)) = resident {
+        let params = ww3_kernels::ulev::Level { nth: m.nth as u32, nk: m.nk as u32, fachfa: m.fachfa };
+        d.ulev(&params, &actions, &m.dsip, &old_wn, &old_cg, wn, cg);
+        d.invalidate_grid_tables();
     }
     for (st2, d) in mapst2.iter_mut().zip(&mapdry) {
         *st2 += 2 * d;
@@ -825,29 +839,8 @@ fn mapstx_fill(m: &ModDef, mapsta: &[i32], x: &mut [i32]) {
     }
 }
 
-// One lane of glibc 2.44 _ZGVbN4v_cosf, as in ww3-gpu
-// kokkos/tools/libm_bits/glibc_mathf.hpp:503-510,534-547.
-fn wind_cos(x: Real) -> Real {
-    if !(x.abs() <= 10000.) {
-        return sincosf(x).1;
-    }
-    let f = f32::from_bits;
-    let shifted = (f(0x3fc90fdb) + x) * f(0x3ea2f983) + f(0x4b400000);
-    let y = (shifted - f(0x4b400000)) - 0.5;
-    let mut r = x - y * f(0x40490000);
-    r -= y * f(0x3a7da000);
-    r -= y * f(0x34222000);
-    r -= y * f(0x2cb4611a);
-    let r2 = r * r;
-    let rs = f(r.to_bits() ^ (shifted.to_bits() << 31));
-    let mut p = f(0x362edef8) * r2 + f(0xb94fb7ff);
-    p = p * r2 + f(0x3c08876a);
-    p = p * r2 + f(0xbe2aaaa6);
-    rs + (r2 * p) * rs
-}
-
 /// `W3UINI`: a fetch-limited JONSWAP with `COS**2` spreading, at every sea point.
-fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
+fn w3uini(m: &ModDef, ranks: usize, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
     let (nsea, nk, nth) = (m.nsea as usize, m.nk as usize, m.nth as usize);
     let (nspec, nk2) = (nk * nth, nk + 2);
     va.fill(0.);
@@ -866,6 +859,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let alfa = 0.076 / xstar.powf(0.22);
         let fp = fstar * GRAV / u10c;
         let yln = gamma.ln();
+        let (jsea, nseal) = iogo::sea_lane(isea, nsea, ranks);
         for ik in 1..=nk {
             let fr = m.sig[ik] * TPIINV;
             let fr2 = fr * fr;
@@ -876,8 +870,8 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
             let r = (fr - fp) / (0.07 * fp);
             let cc = (-50f32).max(-0.5 * (r * r));
             // WW3@c0eacbc4 w3updtmd.F90:1225-1253 groups EXP by sea point and COS by direction.
-            let exp = |x: Real| if m.is_ww3_gpu() {
-                ww3_kernels::mvec::exp(x, isea as i32, nsea as i32, 1)
+            let exp = |x: Real| if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) {
+                ww3_kernels::mvec::exp(x, jsea, nseal, 1)
             } else {
                 x.exp()
             };
@@ -886,7 +880,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let mut d1int: Real = 0.;
         for ith in 0..nth {
             let angle = m.th[ith] - u10d[isea];
-            let v = (0f32).max(if m.is_ww3_gpu() && ith < nth / 4 * 4 { wind_cos(angle) } else { angle.cos() });
+            let v = (0f32).max(if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) && ith < nth / 4 * 4 { ww3_kernels::mvec::cos(angle) } else { angle.cos() });
             d1[ith] = v * v;
             d1int += d1[ith];
         }
@@ -939,7 +933,10 @@ pub trait Device {
     fn va_write(&mut self, va: &[Real]);
     fn va_read(&mut self, va: &mut [Real]);
     fn va_zero(&mut self, offset: usize, len: usize);
-    fn invalidate_ice_tables(&mut self);
+    fn invalidate_grid_tables(&mut self);
+    #[allow(clippy::too_many_arguments)]
+    fn ulev(&mut self, p: &ww3_kernels::ulev::Level, action: &[i32], dsip: &[Real], old_wn: &[Real],
+            old_cg: &[Real], wn: &[Real], cg: &[Real]);
     fn whitecap_read(&mut self, w: &mut [Real]);
     fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize, bnd: Option<ww3_kernels::pro3::Xyp3Bnd<'_>>);
     #[allow(clippy::too_many_arguments)]
@@ -1045,8 +1042,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
         assert!(r.ice_params[0].is_some(), "IC1 requires ICE_PARAM1");
     }
     let tables = m.tables(&t);
-    // W3ULEV changes WN, CG and VA between kernels. The device path needs those updates.
-    assert!(device.is_none() || r.level.is_none(), "water levels are not implemented on a device");
 
     // W3INIT.
     let (mut mapsta, mut mapst2) = unpack(&m.maptmp);
@@ -1366,7 +1361,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
 
                 if fliwnd {
-                    w3uini(m, &metrics, &u10, &u10d, &cg, &mut s.va);
+                    w3uini(m, size, &metrics, &u10, &u10d, &cg, &mut s.va);
                     fliwnd = false;
                     if let Some(d) = device.as_deref_mut() {
                         d.va_write(&s.va[nspec..]);
@@ -1404,7 +1399,16 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
                 if let Some(f) = r.level.as_ref().filter(|_| dtl0 != 0.) {
                     if s.tlev[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dtl0 {
-                        w3ulev(m, &disp, f, &mut s, &mut dw, &mut wn, &mut cg, &mut mapsta, &mut mapst2);
+                        let dev = device.as_mut().map(|d| &mut **d as &mut dyn Device);
+                        w3ulev(m, &disp, f, &mut s, &mut dw, &mut wn, &mut cg, &mut mapsta, &mut mapst2, dev);
+                        if device.is_some() {
+                            for isea in 1..=nsea {
+                                let start = nk2 * isea + 1;
+                                let to = (isea - 1) * nk..isea * nk;
+                                wn1[to.clone()].copy_from_slice(&wn[start..start + nk]);
+                                cg1[to].copy_from_slice(&cg[start..start + nk]);
+                            }
+                        }
                         ugdtupdate = true;
                         cflxy.fill(0.);
                         dtl0 = 0.;
@@ -1970,6 +1974,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                     w3cprt(&p, &CprtInput { va: &s.va, cg: &cg, wn: &wn, dw: &dw, u10: &u10, u10d: &u10d, asf: &s.asf, mapsta: &mapsta })
                                 });
                                 let mut g = Input {
+                                    point_ranks: size,
                                     time,
                                     va: &s.va,
                                     mapsta: &mapsta,

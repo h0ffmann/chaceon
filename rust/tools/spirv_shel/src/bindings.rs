@@ -16,6 +16,7 @@ pub(super) enum Which {
     Xyp3,
     Ktp3,
     Srce,
+    Ulev,
 }
 
 impl Device for Gpu {
@@ -31,8 +32,20 @@ impl Device for Gpu {
         self.zero_spectrum(offset, len);
     }
 
-    fn invalidate_ice_tables(&mut self) {
+    fn invalidate_grid_tables(&mut self) {
         self.tables.fill(false);
+    }
+
+    fn ulev(&mut self, p: &ww3_kernels::ulev::Level, action: &[i32], dsip: &[Real], old_wn: &[Real],
+            old_cg: &[Real], wn: &[Real], cg: &[Real]) {
+        let w = Which::Ulev;
+        self.put(w, 0, bytes(std::slice::from_ref(p)));
+        self.put(w, 1, bytes(action));
+        for (i, v) in [dsip, old_wn, old_cg, wn, cg].into_iter().enumerate() {
+            self.put(w, i + 2, bytes(v));
+        }
+        self.scratch(w, 7, 4 * p.nth as usize * p.nk as usize);
+        self.run(w, p.nth as usize);
     }
 
     fn whitecap_read(&mut self, w: &mut [Real]) {

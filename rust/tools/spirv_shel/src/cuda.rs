@@ -80,11 +80,11 @@ impl Buffer {
 
 struct Gpu {
     module: Handle,
-    functions: [Handle; 3],
+    functions: [Handle; 4],
     implicit: [Buffer; 15],
     transport: [Buffer; 15],
     sources: [Buffer; 16],
-    buffers: [Vec<Buffer>; 3],
+    buffers: [Vec<Buffer>; 4],
     tables: [bool; 3],
     boundary_bound: bool,
     va: Buffer,
@@ -102,13 +102,13 @@ impl Gpu {
         );
         let path = CString::new(path).unwrap();
         let (mut ctx, mut module) = (null_mut(), null_mut());
-        let mut functions = [null_mut(); 3];
+        let mut functions = [null_mut(); 4];
         unsafe {
             check(cuInit(0));
             check(cuDevicePrimaryCtxRetain(&mut ctx, 0));
             check(cuCtxSetCurrent(ctx));
             check(cuModuleLoad(&mut module, path.as_ptr()));
-            for (f, name) in functions.iter_mut().zip([c"xyp3_bnd", c"ktp3", c"srce"]) {
+            for (f, name) in functions.iter_mut().zip([c"xyp3_bnd", c"ktp3", c"srce", c"ulev"]) {
                 check(cuModuleGetFunction(f, module, name.as_ptr()));
             }
         }
@@ -118,7 +118,7 @@ impl Gpu {
             sources: std::array::from_fn(|_| Buffer::default()),
             transport: std::array::from_fn(|_| Buffer::default()),
             implicit: std::array::from_fn(|_| Buffer::default()),
-            buffers: [45, 26, 56].map(|n| (0..n).map(|_| Buffer::default()).collect()),
+            buffers: [45, 26, 56, 9].map(|n| (0..n).map(|_| Buffer::default()).collect()),
             tables: [false; 3], boundary_bound: false,
             va: Buffer::default(),
             xy: [0; 3],
@@ -192,7 +192,7 @@ impl Gpu {
             if k == 0 && i == 2 {
                 continue;
             }
-            let b = if i == [40, 14, 26][k] { &self.va } else { slot };
+            let b = if i == [40, 14, 26, 8][k] { &self.va } else { slot };
             assert_ne!(b.ptr, 0);
             words.push(b.ptr);
             if i == 0 || (k == 2 && i >= 26 && i != 53 && i != 54) {
@@ -205,7 +205,7 @@ impl Gpu {
             };
             words.push((b.size / width) as u64);
         }
-        assert_eq!(words.len(), [88, 51, 83][k]);
+        assert_eq!(words.len(), [88, 51, 83, 17][k]);
         let mut args: Vec<Handle> = words
             .iter_mut()
             .map(|x| std::ptr::from_mut(x).cast())

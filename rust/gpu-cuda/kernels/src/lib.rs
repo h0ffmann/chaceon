@@ -1158,3 +1158,16 @@ pub unsafe fn pdlib_sources(
         );
     }
 }
+
+/// # Safety
+/// Each thread accesses one direction in the resident spectrum and scratch.
+#[kernel]
+#[allow(improper_ctypes_definitions, clippy::too_many_arguments)]
+pub unsafe fn ulev(
+    p: &ww3_kernels::ulev::Level, action: &[i32], dsip: &[Real], old_wn: &[Real], old_cg: &[Real],
+    wn: &[Real], cg: &[Real], ta: *mut Real, ta_len: usize, va: *mut Real, va_len: usize,
+) {
+    let ta = unsafe { core::slice::from_raw_parts_mut(ta, ta_len) };
+    let va = unsafe { core::slice::from_raw_parts_mut(va, va_len) };
+    ww3_kernels::ulev::remap(p, thread::index_1d() as usize, action, dsip, old_wn, old_cg, wn, cg, ta, va);
+}
