@@ -21,6 +21,7 @@ unsafe extern "C" {
     fn cuModuleGetFunction(f: *mut Handle, module: Handle, name: *const c_char) -> i32;
     fn cuMemAlloc_v2(ptr: *mut u64, size: usize) -> i32;
     fn cuMemFree_v2(ptr: u64) -> i32;
+    fn cuMemsetD32_v2(dst: u64, value: u32, count: usize) -> i32;
     fn cuMemcpyHtoD_v2(dst: u64, src: *const c_void, size: usize) -> i32;
     fn cuMemcpyDtoH_v2(dst: *mut c_void, src: u64, size: usize) -> i32;
     fn cuLaunchKernel(

@@ -38,7 +38,9 @@ impl ww3_host::pdlib::Solver for Gpu {
         ]) {
             buf.write(data);
         }
-        self.sources[15].allocate(n * (5 * ns + 2 * m.nk as usize) * size_of::<f32>());
+        let scratch_len = n * (5 * ns + 2 * m.nk as usize);
+        self.sources[15].allocate(scratch_len * size_of::<f32>());
+        unsafe { check(cuMemsetD32_v2(self.sources[15].ptr, 0, scratch_len)) };
         let mut args = self
             .sources
             .each_mut()

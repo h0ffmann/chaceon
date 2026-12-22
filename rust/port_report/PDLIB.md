@@ -70,7 +70,11 @@ The fork results below do not establish MetOcean parity. On two CPU ranks
 the strict pair stopped at byte 43 in the grid header. Direct comparisons
 also differed for both restarts, gridded output and point output. A second
 `ww3_grid` run from the same inputs and executable produced a different
-`mod_def.ww3` starting at byte 415144. No files or bytes were excluded.
+`mod_def.ww3` starting at byte 415144. No files or bytes were excluded. A separate solver comparison used
+MetOcean's exact grid and cold restart on both sides. The Rust reader
+accepted the older records and the two-rank Rust solver finished. The
+final restart and both output files still differed, so format differences
+alone do not account for the failed parity check.
 
 To reproduce, set `WW3` to the MetOcean checkout at the stated pin and
 `bin` to its PDLIB build. Use the MPI pair command below with two ranks.
