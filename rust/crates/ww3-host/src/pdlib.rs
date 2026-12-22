@@ -217,7 +217,9 @@ impl Domain {
         matrix.fill(0.);
         rhs.fill(0.);
         for ip in 0..self.area.len() {
-            if self.wet[ip] == 0 || m.mesh.as_ref().unwrap().status[ip] != 1 {
+            // MetOcean w3wavemd.F90:1483-1540 calls W3SRCE for each
+            // owned node. Keep the fork's separate mesh-status gate.
+            if self.wet[ip] == 0 || (m.is_ww3_gpu() && Self::status(m)[ip] != 1) {
                 continue;
             }
             let o = ip * ns;
@@ -356,6 +358,12 @@ pub trait Solver {
     ) {
         d.transport(m, dt, va, matrix, rhs);
         d.refract(dt, matrix);
+    }
+    fn field_owned(&self, _: usize) -> bool {
+        true
+    }
+    fn restart_local(&self, _: usize) -> bool {
+        true
     }
     fn writer(&self) -> bool {
         true

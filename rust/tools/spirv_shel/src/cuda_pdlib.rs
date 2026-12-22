@@ -15,7 +15,7 @@ impl ww3_host::pdlib::Solver for Gpu {
         use bindings::bytes;
         let params = [ww3_host::pdlib::source_params(m)];
         let n = d.wet.len();
-        let config = [n as u32, dt.to_bits()];
+        let config = [n as u32, dt.to_bits(), m.is_ww3_gpu() as u32];
         let ns = (m.nk * m.nth) as usize;
         matrix.fill(0.);
         rhs.fill(0.);

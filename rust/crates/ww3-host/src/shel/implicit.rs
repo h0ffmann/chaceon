@@ -111,11 +111,11 @@ pub fn run(m: &ModDef, mut r: Run, dir: &str, backend: &mut dyn crate::pdlib::So
         if sta[i] != 1 {
             s.ust[i + 1] = UNDEF;
             s.ustdir[i + 1] = UNDEF;
-            dtdyn[i + 1] = UNDEF;
-            fcut[i + 1] = UNDEF;
-            if m.is_ww3_gpu() || sta[i] < 0 {
+            if m.is_ww3_gpu() || sta[i] < 0 || !backend.field_owned(i) {
                 src[i + 1].charn = UNDEF;
             }
+            dtdyn[i + 1] = UNDEF;
+            fcut[i + 1] = UNDEF;
         }
     }
     let writer = backend.writer();
@@ -191,6 +191,16 @@ pub fn run(m: &ModDef, mut r: Run, dir: &str, backend: &mut dyn crate::pdlib::So
             );
         }
         if writer && time > r.time0 && due(time, r.restart) {
+            if !m.is_ww3_gpu() {
+                // W3IORS writes the restart rank's wind arrays. Under ST0,
+                // nodes outside that rank's local mesh retain their cold defaults.
+                for (i, &status) in sta.iter().enumerate() {
+                    if status != 1 && !backend.restart_local(i) {
+                        s.ust[i + 1] = 1.0e-5;
+                        s.ustdir[i + 1] = 0.;
+                    }
+                }
+            }
             rst += 1;
             iors::write(
                 &format!("{dir}/restart{rst:03}.ww3"),
@@ -269,6 +279,8 @@ mod distributed {
     pub(crate) struct Distributed<'a> {
         par: &'a Par,
         owner: Vec<usize>,
+        restart_local: Vec<bool>,
+        field_owned: Vec<bool>,
         ns: usize,
         send: Vec<usize>,
         recv: Vec<usize>,
@@ -338,6 +350,24 @@ mod distributed {
                     q as usize - 1
                 })
                 .collect();
+            let restart_local = rows
+                .iter()
+                .enumerate()
+                .map(|(i, row)| owner[i] == p - 1 || row.iter().any(|&j| owner[j] == p - 1))
+                .collect();
+            // MetOcean pdlib_field_vec.F90:1309-1333 unpacks the output
+            // rank first, followed by the other ranks in ascending order.
+            // The local output arrays include halos.
+            let field_rank = p.saturating_sub(2);
+            let order = |rank| if rank == field_rank { 0 } else { rank + 1 };
+            let field_owned = rows
+                .iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let own = order(owner[i]);
+                    row.iter().all(|&j| order(owner[j]) <= own)
+                })
+                .collect();
             let ns = (m.nth * m.nk) as usize;
             let mut send = vec![];
             let mut recv = vec![];
@@ -363,6 +393,8 @@ mod distributed {
             Self {
                 par,
                 owner,
+                restart_local,
+                field_owned,
                 ns,
                 send,
                 recv,
@@ -432,6 +464,12 @@ mod distributed {
             rhs: &mut [f32],
         ) {
             self.solver.transport(d, m, dt, va, matrix, rhs);
+        }
+        fn field_owned(&self, node: usize) -> bool {
+            self.dist.field_owned[node]
+        }
+        fn restart_local(&self, node: usize) -> bool {
+            self.dist.restart_local[node]
         }
         fn writer(&self) -> bool {
             self.dist.par.rank() == 0

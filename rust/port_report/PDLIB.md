@@ -61,41 +61,57 @@ cold restart and forecast before repeating the comparisons.
 
 ## MetOcean 7.14 reference
 
-(v) The PDLIB switch builds at the MetOcean pin `92e2cf66`. Its file
-headers differ from fork `c0eacbc4`. The LIMON grid and restart start
-with versions `2021-08-06` and `2021-05-28` on MetOcean, compared with
-`2024-11-25` and `2024-04-26` on the fork. The MetOcean solver also
-reaches its 1,000-sweep limit on steps where the fork converges earlier.
-The fork results below do not establish MetOcean parity. On two CPU ranks
-the strict pair stopped at byte 43 in the grid header. Direct comparisons
-also differed for both restarts, gridded output and point output. A second
-`ww3_grid` run from the same inputs and executable produced a different
-`mod_def.ww3` starting at byte 415144. No files or bytes were excluded. A separate solver comparison used
-MetOcean's exact grid and cold restart on both sides. The Rust reader
-accepted the older records and the two-rank Rust solver finished. The
-final restart and both output files still differed, so format differences
-alone do not account for the failed parity check. Two two-rank MetOcean
-forecasts with the same grid and restart produced identical final restart,
-gridded fields and point spectra. MetOcean computes the convergence sum
-from the double-precision quotient (`model/src/w3profsmd_pdlib.F90:5900-6008`
-at `92e2cf66`). The Rust MetOcean solve keeps that quotient for the
-convergence check and rounds it for the spectrum update. The gridded
-fields still diverge with this change.
+(v) MetOcean `92e2cf66` and the ww3-gpu fork `c0eacbc4` are separate
+references. Their grid and restart versions differ, and MetOcean can
+reach 1,000 sweeps where the fork converges earlier. The strict comparison
+of independently generated grids stops at the version header. Two
+MetOcean `ww3_grid` runs with the same executable and inputs also differ
+at byte 415144. The checker compares every byte.
 
-(v) The initial gridded record first differed in Charnock roughness at
-34 wet boundary nodes. MetOcean blanks dry points only in
-`model/src/w3iogomd.F90:3044-3098`. Preserving the initial zero for wet
-boundary nodes makes the complete initial gridded frame byte-identical.
-A separate two-rank forecast stopped at 10 seconds still differs in
-significant wave height and in the restart spectrum. The first spectral
-difference is node 1, bin 253, with MetOcean writing `0x305e1deb` and
-Rust writing zero. The captured MetOcean halo spectra agreed with their
-owners before the first sweep.
+With identical MetOcean inputs, the first divergence was Charnock
+roughness at 34 wet boundary nodes in the initial frame.
+MetOcean blanks dry points only in `w3iogomd.F90:3044-3098`. Preserving
+the initial zero for wet boundary nodes made the first gridded frame
+byte-identical.
 
-To reproduce, set `WW3` to the MetOcean checkout at the stated pin and
-`bin` to its PDLIB build. Use the MPI pair command below with two ranks.
-Run `ww3_grid` again in a sibling directory with the same grid namelist
-and shared inputs, then compare the two model definitions with `cmp`.
+The first numerical divergence in the restart spectrum was node 1,
+bin 253, at 10 seconds. MetOcean wrote `0x305e1deb` and Rust wrote zero.
+The pre-sweep owned spectra and halo copies agreed. The assembled
+right-hand-side captures differed at 178 nodes that Rust skipped by
+mesh status. MetOcean calls the source routine for each owned node
+(`w3wavemd.F90:1483-1540`). CPU and CUDA source assembly now apply
+the wet-point test for MetOcean and retain the ww3-gpu mesh-status
+gate for the fork. MetOcean's residual computation also uses the
+double-precision quotient before rounding the spectrum
+(`w3profsmd_pdlib.F90:5900-6008`).
+
+The MetOcean restart writer uses the wind arrays on the restart rank
+(`w3iorsmd.F90:833-925`, `w3initmd.F90:575-584`). In this static ST0
+case, inactive nodes outside the restart rank’s owned and halo nodes retain
+their cold values on that rank. The Rust writer preserves that behavior.
+
+(v) With MetOcean-generated inputs on both sides, strict `cmp` passed
+for both restarts, gridded fields, point spectra, and the input grid in
+the 60-step two-rank CPU replay and the one-step two-rank CUDA replay on
+one RTX 4090. One-step CPU replays at three and four ranks passed the same checks.
+At four ranks a boundary Charnock value was overwritten by a halo at
+node 84. The port follows the gather order in `pdlib_field_vec.F90:1309-1333`
+for this diagnostic. These runs use the
+existing reference grid and do not establish independent grid-writer parity.
+
+For the same-input comparison, place the MetOcean `mod_def.ww3`,
+`restart.ww3` and shell namelist in a fresh directory alongside each
+run. Use the same rank count for the MetOcean and Rust forecasts. For
+the first-step replay, set the stop time and final restart time in
+both namelists to `20100801 000010`. Build and launch Rust as in the
+MPI and CUDA commands below, then compare every file.
+
+```bash
+set -eu
+for f in mod_def restart restart001 out_grd out_pnt; do
+    cmp "$ref/$f.ww3" "$port/$f.ww3"
+done
+```
 
 ## MPI and CUDA
 

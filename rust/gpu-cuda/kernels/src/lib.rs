@@ -1127,7 +1127,10 @@ pub unsafe fn pdlib_sources(
 ) {
     unsafe {
         let ip = thread::index_1d() as usize;
-        if ip >= *config as usize || *wet.add(ip) == 0 || *status.add(ip) != 1 {
+        if ip >= *config as usize
+            || *wet.add(ip) == 0
+            || (*config.add(2) != 0 && *status.add(ip) != 1)
+        {
             return;
         }
         let p = &*params;
