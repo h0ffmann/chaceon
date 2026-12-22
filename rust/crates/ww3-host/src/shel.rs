@@ -890,7 +890,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
             let r = (fr - fp) / (0.07 * fp);
             let cc = (-50f32).max(-0.5 * (r * r));
             // WW3@c0eacbc4 w3updtmd.F90:1225-1253 groups EXP by sea point and COS by direction.
-            let exp = |x: Real| if m.is_ww3_gpu() {
+            let exp = |x: Real| if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) {
                 ww3_kernels::mvec::exp(x, isea as i32, nsea as i32, 1)
             } else {
                 x.exp()
@@ -900,7 +900,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let mut d1int: Real = 0.;
         for ith in 0..nth {
             let angle = m.th[ith] - u10d[isea];
-            let v = (0f32).max(if m.is_ww3_gpu() && ith < nth / 4 * 4 { wind_cos(angle) } else { angle.cos() });
+            let v = (0f32).max(if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) && ith < nth / 4 * 4 { wind_cos(angle) } else { angle.cos() });
             d1[ith] = v * v;
             d1int += d1[ith];
         }

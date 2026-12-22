@@ -104,3 +104,46 @@ The build now uses the verified glibc tables for both formats. Scalar `tanhf`, `
 alone left a difference at byte 44346. Vector math alone left the first difference unchanged.
 The vector calls can be inspected with
 `objdump -dr "$build/model/src/CMakeFiles/ww3_lib.dir/w3src4md.F90.o" | grep _ZGV`.
+
+## Wind and water levels from files
+
+(v) The six-hour `ww3_tp2.15` replay with MetOcean `92e2cf66` matched on CPU
+on 2026-12-22. The earlier runner first differed at byte 9602 of the initial
+gridded fields, byte 206 of point output and byte 11523 of the final restart.
+The initial field precedes the first level change. The x86-64 build calls
+scalar `atan2f` for wind direction and four-lane `expf` and `cosf` for the
+initial spectrum. Check the object with
+`objdump -dr "$build/model/src/CMakeFiles/ww3_lib.dir/w3updtmd.F90.o" | grep -E '_ZGV|atan2f'`.
+The Rust implementation now selects these routines for the same pinned
+glibc build as the other source and dispersion functions.
+
+Use the same switch and math tables as above. Set `src` to the reference checkout
+and `bin` to its executable directory, both absolute. Run CUDA under owner supervision.
+
+```bash
+set -eu
+export OMP_NUM_THREADS=1
+python3 scripts/forcing_gen.py
+root=$(mktemp -d "$PWD/work/file-level.XXXXXX")
+cp -RL "$src/regtests/ww3_tp2.15/input" "$root/"
+mkdir "$root"/{ref,cpu,cuda}
+cp "$root/input/"{ww3_grid.nml,ww3_shel.nml,ww3_strt.inp} "$root/ref/"
+sed -i "/DATE%RESTART/d; /^&OUTPUT_DATE_NML/a\ DATE%RESTART = '20140310 060000' '3600' '20140310 060000'" "$root/ref/ww3_shel.nml"
+sed -i -f work/forcing/level.sed "$root/ref/ww3_shel.nml"
+(cd "$root/ref" && "$bin/ww3_grid")
+for p in wind lev; do
+    cp "work/forcing/input/ww3_prep_$p.inp" "$root/ref/ww3_prep.inp"
+    (cd "$root/ref" && "$bin/ww3_prep")
+done
+(cd "$root/ref" && "$bin/ww3_strt" && "$bin/ww3_shel")
+for side in cpu cuda; do
+    cp "$root/ref/"{mod_def.ww3,restart.ww3,ww3_shel.nml,wind.ww3,level.ww3} "$root/$side/"
+done
+rust/target/release/ww3_shel "$root/cpu"
+rust/target/release/cuda_shel rust/gpu-cuda/out/chaceon_sm89.cubin "$root/cuda"
+for side in cpu cuda; do
+    for f in out_grd out_pnt restart001; do
+        cmp "$root/ref/$f.ww3" "$root/$side/$f.ww3"
+    done
+done
+```

@@ -4,8 +4,8 @@
 `PR3 UQ` switches. `rust/crates/ww3-host/src/{grid,iors,shel}.rs` add the maps, the grid metrics, gradients,
 the restart file, forcing, `W3GATH`, `W3SCAT`, `W3IOPP` and the time loop for many sea points.
 
-**Status: `spirv`** (ADR-0005) on lavapipe, CPU Vulkan, and `host`. Nothing has run on a GPU, and the PTX
-has not executed ⚠.
+**Status: `spirv`** (ADR-0005) on lavapipe, CPU Vulkan, and `host`. The later CUDA
+boundary comparisons are recorded below and in [W3IOBC](W3IOBC.md).
 
 ## Result
 

@@ -269,7 +269,7 @@ project (file src/binary32/atan2/atan2f.c, revision 9b28a4a).
 // The rational approximation covers ordinary finite ratios. The rare
 // double-precision rounding boundary still needs the extended-precision path.
 pub fn atan2(y: f32, x: f32, fork: u32) -> f32 {
-    if fork == 0 || !x.is_finite() || !y.is_finite() || x == 0. || y == 0. {
+    if !crate::mvec::x86_math(fork) || !x.is_finite() || !y.is_finite() || x == 0. || y == 0. {
         return ww3_libm::atan2f(y, x);
     }
     let gap = x.abs().to_bits() as i32 - y.abs().to_bits() as i32;
