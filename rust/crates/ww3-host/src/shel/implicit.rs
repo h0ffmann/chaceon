@@ -449,6 +449,9 @@ mod distributed {
         pub(super) solver: &'a mut dyn crate::pdlib::Solver,
     }
     impl crate::pdlib::Solver for Rank<'_, '_> {
+        fn device_action(&self) -> bool {
+            self.solver.device_action()
+        }
         fn sources(
             &mut self,
             d: &Domain,

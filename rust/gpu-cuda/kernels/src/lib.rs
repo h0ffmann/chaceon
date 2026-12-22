@@ -1068,6 +1068,39 @@ pub unsafe fn pdlib_solve(
     }
 }
 
+/// Convert one bin before transport or restore action after the last sweep.
+/// # Safety
+/// The grid arrays and VA must cover all points in the transport configuration.
+#[kernel]
+pub unsafe fn pdlib_action(
+    config: *const u32, cg: *const f32, clats: *const f32,
+    wet: *const u8, directions: *const u8, va: *mut f32, mode: u32,
+) {
+    unsafe {
+        let i = thread::index_1d() as usize;
+        let nth = *config as usize;
+        let nk = *config.add(1) as usize;
+        let ns = nth * nk;
+        if i >= *config.add(2) as usize * ns { return; }
+        let ip = i / ns;
+        let speed = *cg.add(ip * (nk + 2) + 1 + i % ns / nth);
+        let clat = *clats.add(ip);
+        let v = va.add(i);
+        if mode == 0 {
+            *v = ww3_kernels::pdlib::to_transport(*v, speed, clat);
+        } else {
+            // The serial block already masked its result. MPI sweeps return
+            // before that block, so use the physical mask, not rank ownership.
+            let value = if mode == 2 {
+                (*v).max(0.) * *wet.add(ip) as f32 * *directions.add(ip * nth + i % nth) as f32
+            } else {
+                *v
+            };
+            *v = ww3_kernels::pdlib::to_action(value, speed, clat);
+        }
+    }
+}
+
 /// Assemble transport for one spectral bin per thread in mesh element order.
 /// # Safety
 /// Every pointer must address the complete array described by the configuration.

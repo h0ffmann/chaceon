@@ -290,9 +290,12 @@ impl Domain {
         } = work;
         assert_eq!(va.len(), rhs.len());
         backend.sources(self, m, dt, va, mat, rhs);
-        for (i, v) in va.iter_mut().enumerate() {
-            let ip = i / ns;
-            *v = *v / self.cg[ip * (nk + 2) + 1 + i % ns / nth] * m.clats[ip];
+        if !backend.device_action() {
+            for (i, v) in va.iter_mut().enumerate() {
+                let ip = i / ns;
+                let cg = self.cg[ip * (nk + 2) + 1 + i % ns / nth];
+                *v = ww3_kernels::pdlib::to_transport(*v, cg, m.clats[ip]);
+            }
         }
         backend.transport(self, m, dt, va, mat, rhs);
 
@@ -310,9 +313,12 @@ impl Domain {
             cad: &self.cad,
         };
         let iter = backend.solve(&sys, va, done, sum, &stop);
-        for (i, v) in va.iter_mut().enumerate() {
-            let ip = i / ns;
-            *v = (self.cg[ip * (nk + 2) + 1 + i % ns / nth] / m.clats[ip] * *v).max(0.);
+        if !backend.device_action() {
+            for (i, v) in va.iter_mut().enumerate() {
+                let ip = i / ns;
+                let cg = self.cg[ip * (nk + 2) + 1 + i % ns / nth];
+                *v = ww3_kernels::pdlib::to_action(*v, cg, m.clats[ip]);
+            }
         }
         iter
     }
@@ -338,6 +344,10 @@ pub fn source_params(m: &ModDef) -> ww3_kernels::pdlib::SourceParams {
     }
 }
 pub trait Solver {
+    /// Device assembly converts VA after sources and restores it before download.
+    fn device_action(&self) -> bool {
+        false
+    }
     fn sources(
         &mut self,
         d: &Domain,

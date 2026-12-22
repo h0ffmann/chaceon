@@ -136,12 +136,10 @@ of the mesh.
 
 One CUDA block processes a partition. Threads solve spectral bins in
 parallel. One lane accumulates signed changes in WW3 order. With MPI,
-only halo columns move between host and device between sweeps. Each
-step transfers the assembled system and spectrum to the GPU and returns
-the solution for host processing. The CUDA path assembles DB1 and TR1 contributions per node in Rust,
+only halo columns move between host and device between sweeps. The CUDA runner uploads the spectrum before source assembly and returns
+the restored action after the solve. The CUDA path assembles DB1 and TR1 contributions per node in Rust,
 followed by spatial transport in triangle order and the diagonal
-refraction contribution per spectral bin. The host still orchestrates
-the kernels, converts action units and transfers intermediate matrices.
+refraction contribution per spectral bin. The host still launches the kernels and gathers the result across ranks.
 (v) The CPU replay after sharing the source routine still matched all 60
 captured spectra. The supervised two-rank RTX 4090 run with source, transport and
 refraction assembly on CUDA matched both restarts and both model
@@ -210,6 +208,25 @@ for f in mod_def restart out_grd out_pnt restart001; do
     cmp "$ref/$f.ww3" "$port/$f.ww3"
 done
 ```
+
+## Device assembly and action units
+
+The source, transport and solve kernels share the same device allocations
+for the sparse matrix, right-hand side and action spectrum. The runner
+zeros the two assembly buffers on the device each step. The source kernel
+reads the original spectrum. The Rust CUDA `pdlib_action` kernel then
+computes `VA / CG * CLATS` before transport and restores
+`MAX(0, CG / CLATS * AC)` after solving. The CPU path uses the same Rust
+expressions in the same order. The serial solver already masks its
+result. After MPI sweeps the conversion kernel uses the physical wet
+and direction masks before restoring action.
+
+(v) Inspect the conversion arithmetic after `just ptx-native` with
+`sed -n '/^.visible .entry pdlib_action(/,/^}/p' rust/gpu-cuda/out/chaceon.ptx`.
+Both divisions compile to `div.rn.f32`. The earlier replay results above
+predate this change. Serial and multi-rank runtime parity with these device
+buffers remains unverified ⚠. The spectrum still returns to the host
+after each step for the distributed gather and output path.
 
 ## Scope
 

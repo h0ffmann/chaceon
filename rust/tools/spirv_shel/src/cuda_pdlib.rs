@@ -2,7 +2,54 @@
 //! Host bindings for the Rust-CUDA PDLIB block solver.
 use super::*;
 
+// pdlib_solve owns these allocations. Assembly kernels borrow the same
+// device pointers, so no matrix or RHS crosses the host boundary.
+const MATRIX: usize = 8;
+const RHS: usize = 9;
+const VA: usize = 11;
+
+impl Gpu {
+    fn pdlib_action(&mut self, len: usize, mut mode: u32) {
+        let mut fun = null_mut();
+        let mut args: [Handle; 7] = [
+            std::ptr::from_mut(&mut self.transport[0].ptr).cast(),
+            std::ptr::from_mut(&mut self.sources[4].ptr).cast(),
+            std::ptr::from_mut(&mut self.sources[8].ptr).cast(),
+            std::ptr::from_mut(&mut self.sources[9].ptr).cast(),
+            std::ptr::from_mut(&mut self.transport[7].ptr).cast(),
+            std::ptr::from_mut(&mut self.implicit[VA].ptr).cast(),
+            std::ptr::from_mut(&mut mode).cast(),
+        ];
+        unsafe {
+            check(cuModuleGetFunction(
+                &mut fun,
+                self.module,
+                c"pdlib_action".as_ptr(),
+            ));
+            check(cuLaunchKernel(
+                fun,
+                len.div_ceil(128) as u32,
+                1,
+                1,
+                128,
+                1,
+                1,
+                0,
+                null_mut(),
+                args.as_mut_ptr(),
+                null_mut(),
+            ));
+            check(cuCtxSynchronize());
+        }
+        self.dispatches += 1;
+    }
+}
+
 impl ww3_host::pdlib::Solver for Gpu {
+    fn device_action(&self) -> bool {
+        true
+    }
+
     fn sources(
         &mut self,
         d: &ww3_host::pdlib::Domain,
@@ -17,8 +64,12 @@ impl ww3_host::pdlib::Solver for Gpu {
         let n = d.wet.len();
         let config = [n as u32, dt.to_bits(), m.is_ww3_gpu() as u32];
         let ns = (m.nk * m.nth) as usize;
-        matrix.fill(0.);
-        rhs.fill(0.);
+        self.implicit[VA].write(bytes(va));
+        for (slot, len) in [(MATRIX, matrix.len()), (RHS, rhs.len())] {
+            let buf = &mut self.implicit[slot];
+            buf.allocate(len * size_of::<f32>());
+            unsafe { check(cuMemsetD32_v2(buf.ptr, 0, len)) };
+        }
         for (buf, data) in self.sources.iter_mut().zip([
             bytes(&params),
             bytes(&config),
@@ -32,9 +83,6 @@ impl ww3_host::pdlib::Solver for Gpu {
             &d.wet,
             bytes(ww3_host::pdlib::Domain::status(m)),
             bytes(&d.diagonal),
-            bytes(va),
-            bytes(matrix),
-            bytes(rhs),
         ]) {
             buf.write(data);
         }
@@ -45,6 +93,9 @@ impl ww3_host::pdlib::Solver for Gpu {
             .sources
             .each_mut()
             .map(|b| std::ptr::from_mut(&mut b.ptr).cast());
+        for (arg, slot) in [(12, VA), (13, MATRIX), (14, RHS)] {
+            args[arg] = std::ptr::from_mut(&mut self.implicit[slot].ptr).cast();
+        }
         let mut fun = null_mut();
         unsafe {
             check(cuModuleGetFunction(
@@ -67,8 +118,6 @@ impl ww3_host::pdlib::Solver for Gpu {
             ));
             check(cuCtxSynchronize());
         }
-        self.sources[13].read(matrix);
-        self.sources[14].read(rhs);
         self.up += size_of_val(va);
         self.dispatches += 1;
     }
@@ -79,8 +128,8 @@ impl ww3_host::pdlib::Solver for Gpu {
         m: &ww3_host::moddef::ModDef,
         dt: f32,
         va: &[f32],
-        matrix: &mut [f32],
-        rhs: &mut [f32],
+        _matrix: &mut [f32],
+        _rhs: &mut [f32],
     ) {
         use bindings::bytes;
         let config = [
@@ -90,29 +139,28 @@ impl ww3_host::pdlib::Solver for Gpu {
             d.cells.len() as u32,
             dt.to_bits(),
         ];
-        for (buf, data) in self.transport.iter_mut().zip([
-            bytes(&config),
-            bytes(&d.cells),
-            bytes(&d.cg),
-            bytes(&m.clats),
-            bytes(&m.ecos),
-            bytes(&m.esin),
-            &d.wet,
-            &d.directions,
-            bytes(ww3_host::pdlib::Domain::status(m)),
-            bytes(va),
-            bytes(matrix),
-            bytes(rhs),
-            bytes(&d.area),
-            bytes(&d.cad),
-            bytes(&d.diagonal),
-        ]) {
-            buf.write(data);
+        for (slot, data) in [
+            (0, bytes(&config)),
+            (1, bytes(&d.cells)),
+            (4, bytes(&m.ecos)),
+            (5, bytes(&m.esin)),
+            (7, d.directions.as_slice()),
+            (13, bytes(&d.cad)),
+        ] {
+            self.transport[slot].write(data);
         }
+        self.pdlib_action(va.len(), 0);
         let mut args = self
             .transport
             .each_mut()
             .map(|b| std::ptr::from_mut(&mut b.ptr).cast());
+        // Reuse CG, CLATS, wet flags, status, area and diagonal from sources.
+        for (arg, slot) in [(2, 4), (3, 8), (6, 9), (8, 10), (12, 7), (14, 11)] {
+            args[arg] = std::ptr::from_mut(&mut self.sources[slot].ptr).cast();
+        }
+        for (arg, slot) in [(9, VA), (10, MATRIX), (11, RHS)] {
+            args[arg] = std::ptr::from_mut(&mut self.implicit[slot].ptr).cast();
+        }
         let mut fun = null_mut();
         unsafe {
             check(cuModuleGetFunction(
@@ -135,10 +183,7 @@ impl ww3_host::pdlib::Solver for Gpu {
             ));
             check(cuCtxSynchronize());
         }
-        self.transport[10].read(matrix);
-        self.transport[11].read(rhs);
         self.dispatches += 1;
-        self.up += size_of_val(va);
     }
 
     fn partition(
@@ -180,13 +225,11 @@ impl ww3_host::pdlib::Solver for Gpu {
             bytes(s.offsets),
             bytes(s.columns),
             bytes(s.diagonal),
-            bytes(s.matrix),
-            bytes(s.rhs),
-            bytes(s.cad),
-            bytes(va),
         ]) {
             buf.write(data);
         }
+        // MATRIX, RHS and VA already contain the assembled device system.
+        self.implicit[10].write(bytes(s.cad));
         for (buf, len) in self.implicit[12..].iter_mut().zip([n * 4, ns * 8, 4]) {
             buf.allocate(len);
         }
@@ -249,11 +292,8 @@ impl ww3_host::pdlib::Solver for Gpu {
             }
             iter += 1;
         }
-        self.implicit[11].read(va);
-        if exchange.is_some() {
-            s.mask(va);
-        }
-        self.up += size_of_val(va);
+        self.pdlib_action(va.len(), if exchange.is_some() { 2 } else { 1 });
+        self.implicit[VA].read(va);
         self.down += size_of_val(va);
         iter
     }

@@ -3,6 +3,18 @@
 //! IMEM=1 Jacobi with ordered block Gauss-Seidel updates.
 //! Arrays omit the dummy VA column. CSR offsets start at zero, indices at one.
 
+/// IMPTOTAL changes units before transport and restores them after masking.
+/// Preserve the two distinct division orders on both CPU and CUDA.
+#[inline]
+pub fn to_transport(va: f32, cg: f32, clat: f32) -> f32 {
+    va / cg * clat
+}
+
+#[inline]
+pub fn to_action(value: f32, cg: f32, clat: f32) -> f32 {
+    (cg / clat * value).max(0.)
+}
+
 pub struct System<'a> {
     pub nth: usize,
     pub dt: f32,
