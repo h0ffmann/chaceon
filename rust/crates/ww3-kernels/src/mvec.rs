@@ -95,3 +95,39 @@ pub fn tanh(x: f32, lane: i32, n: i32, fork: u32) -> f32 {
     let _ = (lane, n);
     crate::fork_math::tanh(x, fork)
 }
+
+// One lane of glibc 2.44 _ZGVbN4v_cosf, as in ww3-gpu
+// kokkos/tools/libm_bits/glibc_mathf.hpp:505-556.
+pub fn cos(x: f32) -> f32 {
+    if !(x.abs() <= 10000.) {
+        return ww3_libm::sincosf(x).1;
+    }
+    let f = f32::from_bits;
+    let shifted = (f(0x3fc90fdb) + x) * f(0x3ea2f983) + f(0x4b400000);
+    let y = (shifted - f(0x4b400000)) - 0.5;
+    trig_poly(x, y, shifted)
+}
+
+pub fn sin(x: f32) -> f32 {
+    if !(x.abs() <= 10000.) {
+        return ww3_libm::sincosf(x).0;
+    }
+    let f = f32::from_bits;
+    let shifted = x.abs() * f(0x3ea2f983) + f(0x4b400000);
+    let v = trig_poly(x.abs(), shifted - f(0x4b400000), shifted);
+    f(v.to_bits() ^ (x.to_bits() & 0x80000000))
+}
+
+fn trig_poly(x: f32, y: f32, shifted: f32) -> f32 {
+    let f = f32::from_bits;
+    let mut r = x - y * f(0x40490000);
+    r -= y * f(0x3a7da000);
+    r -= y * f(0x34222000);
+    r -= y * f(0x2cb4611a);
+    let r2 = r * r;
+    let rs = f(r.to_bits() ^ (shifted.to_bits() << 31));
+    let mut p = f(0x362edef8) * r2 + f(0xb94fb7ff);
+    p = p * r2 + f(0x3c08876a);
+    p = p * r2 + f(0xbe2aaaa6);
+    rs + (r2 * p) * rs
+}
