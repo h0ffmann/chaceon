@@ -74,7 +74,13 @@ also differed for both restarts, gridded output and point output. A second
 MetOcean's exact grid and cold restart on both sides. The Rust reader
 accepted the older records and the two-rank Rust solver finished. The
 final restart and both output files still differed, so format differences
-alone do not account for the failed parity check.
+alone do not account for the failed parity check. Two two-rank MetOcean
+forecasts with the same grid and restart produced identical final restart,
+gridded fields and point spectra. MetOcean computes the convergence sum
+from the double-precision quotient (`model/src/w3profsmd_pdlib.F90:5900-6008`
+at `92e2cf66`). The Rust MetOcean solve keeps that quotient for the
+convergence check and rounds it for the spectrum update. The gridded
+fields still diverge with this change.
 
 To reproduce, set `WW3` to the MetOcean checkout at the stated pin and
 `bin` to its PDLIB build. Use the MPI pair command below with two ranks.
@@ -111,8 +117,9 @@ followed by spatial transport in triangle order and the diagonal
 refraction contribution per spectral bin. The host still orchestrates
 the kernels, converts action units and transfers intermediate matrices.
 (v) The CPU replay after sharing the source routine still matched all 60
-captured spectra. The earlier CUDA run with spatial transport matched
-the four solver files at one and two ranks on the 12-step fork case.
+captured spectra. The supervised two-rank RTX 4090 run with source, transport and
+refraction assembly on CUDA matched both restarts and both model
+outputs against the fork on the 12-step LIMON case.
 The strict grid mismatch persisted.
 Fully resident propagation and separate physical GPUs remain
 unverified. The ledger keeps these paths at `translated`.

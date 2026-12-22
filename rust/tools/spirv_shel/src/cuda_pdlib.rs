@@ -160,6 +160,7 @@ impl ww3_host::pdlib::Solver for Gpu {
             stop.max_iter as u32,
             s.dt.to_bits(),
             0,
+            stop.metocean as u32,
         ];
         let mut wet = s.wet.to_vec();
         if let Some(h) = halo.as_ref() {
@@ -186,7 +187,7 @@ impl ww3_host::pdlib::Solver for Gpu {
         ]) {
             buf.write(data);
         }
-        for (buf, len) in self.implicit[12..].iter_mut().zip([n * 4, ns * 4, 4]) {
+        for (buf, len) in self.implicit[12..].iter_mut().zip([n * 4, ns * 8, 4]) {
             buf.allocate(len);
         }
 

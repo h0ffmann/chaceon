@@ -275,6 +275,7 @@ impl Domain {
         let int = |i: usize| i32::from_be_bytes(b[i..i + 4].try_into().unwrap());
         let dbl = |i: usize| f64::from_be_bytes(b[i..i + 8].try_into().unwrap());
         let stop = Stop {
+            metocean: !m.is_ww3_gpu(),
             max_iter: int(100) as usize,
             percent: dbl(104),
             difference: dbl(112),

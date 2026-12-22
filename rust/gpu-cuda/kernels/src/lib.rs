@@ -1047,7 +1047,7 @@ pub unsafe fn pdlib_solve(
     cad: *const f32,
     va: *mut f32,
     done: *mut u32,
-    next: *mut f32,
+    next: *mut f64,
     result: *mut u32,
 ) {
     unsafe {
