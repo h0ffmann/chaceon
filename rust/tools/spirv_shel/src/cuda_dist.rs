@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! W3GATH and W3SCAT stage only off-rank elements for ordinary MPI.
+//! Device packing for W3GATH, W3SCAT and PDLIB halo exchange.
 use super::*;
 use ww3_host::shel::{
     DeviceExchange,
@@ -32,6 +32,21 @@ impl Part {
             }
             counts.push(indices.len() - start);
         }
+        Self::from_indices(counts, indices)
+    }
+
+    fn halo(nodes: &[usize], nspec: usize) -> Self {
+        let indices = nodes
+            .iter()
+            .flat_map(|&node| {
+                (0..nspec)
+                    .map(move |k| u32::try_from(node * nspec + k).expect("VA index exceeds u32"))
+            })
+            .collect();
+        Self::from_indices(Vec::new(), indices)
+    }
+
+    fn from_indices(counts: Vec<usize>, indices: Vec<u32>) -> Self {
         let mut map = Buffer::default();
         map.write(bindings::bytes(&indices));
         let mut packed = Buffer::default();
@@ -91,14 +106,7 @@ pub(super) struct Exchange {
 
 impl Exchange {
     fn new(module: Handle, comm: &Par, layout: &Layout, nspec: usize) -> Self {
-        let mut fun = null_mut();
-        unsafe {
-            check(cuModuleGetFunction(
-                &mut fun,
-                module,
-                c"transpose_va".as_ptr(),
-            ))
-        };
+        let fun = transpose_kernel(module);
         let mut mask = vec![0u32; nspec];
         for &i in &layout.specs[comm.rank()] {
             mask[i] = 1;
@@ -114,19 +122,58 @@ impl Exchange {
     }
 }
 
+fn transpose_kernel(module: Handle) -> Handle {
+    let mut fun = null_mut();
+    unsafe {
+        check(cuModuleGetFunction(
+            &mut fun,
+            module,
+            c"transpose_va".as_ptr(),
+        ))
+    };
+    fun
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        unsafe {
+            cuMemFree_v2(self.indices.ptr);
+            cuMemFree_v2(self.packed.ptr);
+        }
+    }
+}
+
 impl Drop for Exchange {
     fn drop(&mut self) {
-        for b in [
-            &self.owned,
-            &self.points.indices,
-            &self.points.packed,
-            &self.columns.indices,
-            &self.columns.packed,
-        ] {
-            unsafe {
-                cuMemFree_v2(b.ptr);
-            }
+        unsafe {
+            cuMemFree_v2(self.owned.ptr);
         }
+    }
+}
+
+pub(super) struct HaloBuffers {
+    send: Part,
+    recv: Part,
+    fun: Handle,
+}
+
+impl HaloBuffers {
+    pub(super) fn new(module: Handle, h: &dyn ww3_host::pdlib::Halo, nspec: usize) -> Self {
+        Self {
+            send: Part::halo(h.outgoing(), nspec),
+            recv: Part::halo(h.incoming(), nspec),
+            fun: transpose_kernel(module),
+        }
+    }
+
+    pub(super) fn sync(&mut self, gpu: &mut Gpu, h: &dyn ww3_host::pdlib::Halo) {
+        // Multiple peers can request the same owned node. Each received node
+        // has a single owner, so unpack writes disjoint spectral bins.
+        gpu.down += self.send.transfer(self.fun, &gpu.implicit[11], false);
+        h.sync_packed(&self.send.host, &mut self.recv.host);
+        gpu.up += self.recv.transfer(self.fun, &gpu.implicit[11], true);
+        gpu.dispatches +=
+            usize::from(!self.send.host.is_empty()) + usize::from(!self.recv.host.is_empty());
     }
 }
 

@@ -178,6 +178,39 @@ done
 cmp "$case_dir/ref/mod_def.ww3" "$case_dir/cuda/mod_def.ww3"
 ```
 
+## Packed CUDA halo exchange
+
+The Rust CUDA runner packs outgoing spectra in the same peer and node
+order as the CPU exchange. One node can supply multiple peers. Each
+incoming node has a single owner. The runner calls MPI_Alltoallv with
+the original counts and unpacks received bins on the device before the
+next sweep. It builds the index maps once per partition solve. Only the
+halo crosses the host boundary between sweeps. The solver still transfers
+the full solution at the end of a step.
+
+(v) MetOcean 7.14 `92e2cf66`, LIMON, one step, two, three and four
+MPI ranks sharing one RTX 4090. All five files matched at every rank
+count. The grid and cold restart were shared inputs. The independent
+grid comparison above remains open. No timing claim.
+
+Use the CUDA build above. For each rank count prepare a fresh reference
+directory beside the input directory with the MetOcean grid, cold restart
+and shell namelist. Set the stop and final restart to `20100801 000010`.
+Set `bin` to the MetOcean executable directory and `port` to an empty
+sibling directory. Run under owner supervision.
+
+```bash
+set -eu
+(cd "$ref" && mpirun -n "$n" "$bin/ww3_shel")
+cp "$ref"/{ww3_shel.nml,mod_def.ww3,restart.ww3} "$port/"
+mpirun -n "$n" rust/target/release/cuda_shel \
+    rust/gpu-cuda/out/chaceon_sm89.cubin "$port"
+for f in mod_def restart out_grd out_pnt restart001; do
+    test -s "$port/$f.ww3"
+    cmp "$ref/$f.ww3" "$port/$f.ww3"
+done
+```
+
 ## Scope
 
 - The local geometry follows `PDLIB/yowpdlibmain.F90:1356-1417`.

@@ -322,6 +322,8 @@ use ww3_kernels::pdlib::{Stop, System};
 pub trait Halo: ww3_kernels::pdlib::Exchange {
     fn outgoing(&self) -> &[usize];
     fn incoming(&self) -> &[usize];
+    /// Spectra packed in outgoing and incoming node order, grouped by peer.
+    fn sync_packed(&self, send: &[f32], recv: &mut [f32]);
 }
 pub fn source_params(m: &ModDef) -> ww3_kernels::pdlib::SourceParams {
     ww3_kernels::pdlib::SourceParams {
