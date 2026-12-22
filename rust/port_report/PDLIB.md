@@ -92,8 +92,8 @@ their cold values on that rank. The Rust writer preserves that behavior.
 
 (v) With MetOcean-generated inputs on both sides, strict `cmp` passed
 for both restarts, gridded fields, point spectra, and the input grid in
-the 60-step two-rank CPU replay and the one-step two-rank CUDA replay on
-one RTX 4090. One-step CPU replays at three and four ranks passed the same checks.
+the 60-step two-rank CPU replay and the one-step CUDA replays at two
+and four ranks on one RTX 4090. One-step CPU replays at three and four ranks passed the same checks.
 At four ranks a boundary Charnock value was overwritten by a halo at
 node 84. The port follows the gather order in `pdlib_field_vec.F90:1309-1333`
 for this diagnostic. These runs use the
