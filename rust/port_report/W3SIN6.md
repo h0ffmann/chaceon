@@ -225,3 +225,11 @@ CHACEON_SWITCH="$WW3_GPU/switches/switch_lab_st6" \
 ```
 
 Performance remains unchecked ⚠.
+
+(v) The full 36-hour `default_20` run also matched WW3 `c0eacbc4` on
+one MPI rank on CPU and RTX 4090 CUDA. Use the [structured switch
+procedure](W3PRO3.md#structured-switch-replays-on-2026-12-22) with the
+original stop and final restart at `19680607 120000` and the original
+hourly field interval. Each run read the same reference grid and cold
+restart. The complete `out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3`
+files passed `cmp` after the whitecap initialization change.
