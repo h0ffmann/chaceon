@@ -1068,7 +1068,7 @@ pub unsafe fn pdlib_transport(
     config: *const u32, cells: *const ww3_kernels::pdlib::Cell,
     cg: *const f32, clats: *const f32, ecos: *const f32, esin: *const f32,
     wet: *const u8, directions: *const u8, status: *const i16,
-    va: *const f32, matrix: *mut f32, rhs: *mut f32,
+    va: *const f32, matrix: *mut f32, rhs: *mut f32, area: *const f32, cad: *const f32, diagonal: *const i32,
 ) {
     unsafe {
         let s = thread::index_1d() as usize;
@@ -1105,5 +1105,45 @@ pub unsafe fn pdlib_transport(
                 }
             }
         }
+        for ip in 0..n {
+            let c = *cad.add(ip * ns + s);
+            let diag = matrix.add((*diagonal.add(ip) as usize - 1) * ns + s);
+            *diag += (dt * c.max(0.) - dt * c.min(0.)) * *area.add(ip);
+        }
+    }
+}
+
+/// Assemble the implicit sources for one point per thread.
+/// # Safety
+/// The buffers hold n points, with one disjoint scratch and output range per point.
+#[kernel]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pdlib_sources(
+    params: *const ww3_kernels::pdlib::SourceParams,
+    config: *const u32, sig: *const f32, dden: *const f32,
+    cg: *const f32, wn: *const f32, depth: *const f32, area: *const f32,
+    clats: *const f32, wet: *const u8, status: *const i16, diagonal: *const i32,
+    va: *const f32, matrix: *mut f32, rhs: *mut f32, scratch: *mut f32,
+) {
+    unsafe {
+        let ip = thread::index_1d() as usize;
+        if ip >= *config as usize || *wet.add(ip) == 0 || *status.add(ip) != 1 {
+            return;
+        }
+        let p = &*params;
+        let nk = p.nk as usize;
+        let ns = nk * p.nth as usize;
+        let offset = ip * (nk + 2) + 1;
+        let scratch_len = 5 * ns + 2 * nk;
+        ww3_kernels::pdlib::source_node(
+            p, core::slice::from_raw_parts(sig, nk + 2), core::slice::from_raw_parts(dden, nk),
+            core::slice::from_raw_parts(va.add(ip * ns), ns),
+            core::slice::from_raw_parts(cg.add(offset), nk),
+            core::slice::from_raw_parts(wn.add(offset), nk),
+            *depth.add(ip), *area.add(ip) * f32::from_bits(*config.add(1)), *clats.add(ip),
+            core::slice::from_raw_parts_mut(scratch.add(ip * scratch_len), scratch_len),
+            core::slice::from_raw_parts_mut(matrix.add((*diagonal.add(ip) as usize - 1) * ns), ns),
+            core::slice::from_raw_parts_mut(rhs.add(ip * ns), ns),
+        );
     }
 }

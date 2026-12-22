@@ -3,6 +3,74 @@
 use super::*;
 
 impl ww3_host::pdlib::Solver for Gpu {
+    fn sources(
+        &mut self,
+        d: &ww3_host::pdlib::Domain,
+        m: &ww3_host::moddef::ModDef,
+        dt: f32,
+        va: &[f32],
+        matrix: &mut [f32],
+        rhs: &mut [f32],
+    ) {
+        use bindings::bytes;
+        let params = [ww3_host::pdlib::source_params(m)];
+        let n = d.wet.len();
+        let config = [n as u32, dt.to_bits()];
+        let ns = (m.nk * m.nth) as usize;
+        matrix.fill(0.);
+        rhs.fill(0.);
+        for (buf, data) in self.sources.iter_mut().zip([
+            bytes(&params),
+            bytes(&config),
+            bytes(&m.sig),
+            bytes(&m.dden),
+            bytes(&d.cg),
+            bytes(&d.wn),
+            bytes(&d.depth),
+            bytes(&d.area),
+            bytes(&m.clats),
+            &d.wet,
+            bytes(ww3_host::pdlib::Domain::status(m)),
+            bytes(&d.diagonal),
+            bytes(va),
+            bytes(matrix),
+            bytes(rhs),
+        ]) {
+            buf.write(data);
+        }
+        self.sources[15].allocate(n * (5 * ns + 2 * m.nk as usize) * size_of::<f32>());
+        let mut args = self
+            .sources
+            .each_mut()
+            .map(|b| std::ptr::from_mut(&mut b.ptr).cast());
+        let mut fun = null_mut();
+        unsafe {
+            check(cuModuleGetFunction(
+                &mut fun,
+                self.module,
+                c"pdlib_sources".as_ptr(),
+            ));
+            check(cuLaunchKernel(
+                fun,
+                (n as u32).div_ceil(128),
+                1,
+                1,
+                128,
+                1,
+                1,
+                0,
+                null_mut(),
+                args.as_mut_ptr(),
+                null_mut(),
+            ));
+            check(cuCtxSynchronize());
+        }
+        self.sources[13].read(matrix);
+        self.sources[14].read(rhs);
+        self.up += size_of_val(va);
+        self.dispatches += 1;
+    }
+
     fn transport(
         &mut self,
         d: &ww3_host::pdlib::Domain,
@@ -33,6 +101,9 @@ impl ww3_host::pdlib::Solver for Gpu {
             bytes(va),
             bytes(matrix),
             bytes(rhs),
+            bytes(&d.area),
+            bytes(&d.cad),
+            bytes(&d.diagonal),
         ]) {
             buf.write(data);
         }

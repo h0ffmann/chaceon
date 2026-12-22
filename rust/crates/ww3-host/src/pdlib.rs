@@ -13,15 +13,15 @@ pub struct Workspace {
 }
 
 pub struct Domain {
-    area: Vec<f32>,
+    pub area: Vec<f32>,
     pub wet: Vec<u8>,
     pub depth: Vec<f32>,
     pub cg: Vec<f32>,
     pub wn: Vec<f32>,
-    cad: Vec<f32>,
+    pub cad: Vec<f32>,
     offsets: Vec<i32>,
     columns: Vec<i32>,
-    diagonal: Vec<i32>,
+    pub diagonal: Vec<i32>,
     pub cells: Vec<Cell>,
     pub directions: Vec<u8>,
 }
@@ -210,44 +210,10 @@ impl Domain {
     // w3srcemd.F90:1600-1662. Under ST0 the direct term is zero. DB1 and
     // TR1 each enter the implicit equation separately, in that order.
     fn sources(&self, m: &ModDef, dt: f32, va: &[f32], matrix: &mut [f32], rhs: &mut [f32]) {
-        use ww3_kernels::{
-            spr1::{Spr1Params, w3spr1},
-            srce::{SrceParams, w3sdb1},
-            str1::w3str1,
-        };
         let (nk, nth) = (m.nk as usize, m.nth as usize);
         let ns = nk * nth;
-        let p = SrceParams {
-            nk: m.nk,
-            nth: m.nth,
-            nspec: ns as i32,
-            sdbc1: m.sdbc1,
-            sdbc2: m.sdbc2,
-            fdonly: m.fdonly as u32,
-            spr: ww3_kernels::sin4::Spr4Params {
-                fte: m.fte,
-                ftf: m.ftf,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mean = Spr1Params {
-            nk: m.nk,
-            nth: m.nth,
-            fte: m.fte,
-            ftf: m.ftf,
-            ftwn: m.ftwn,
-        };
-        let empty = crate::insnl1::Snl1Tables {
-            params: Default::default(),
-            af11: vec![],
-            pm: vec![],
-            ic: vec![],
-        };
-        let t = m.tables(&empty);
-        let mut work = vec![0.; 3 * ns + 2 * nk];
-        let mut db = vec![0.; ns];
-        let mut dd = db.clone();
+        let params = source_params(m);
+        let mut scratch = vec![0.; 5 * ns + 2 * nk];
         matrix.fill(0.);
         rhs.fill(0.);
         for ip in 0..self.area.len() {
@@ -259,31 +225,21 @@ impl Domain {
             let a = &va[o..o + ns];
             let cg = &self.cg[j..j + nk];
             let wn = &self.wn[j..j + nk];
-            let avg = w3spr1(&mean, &m.sig, &m.dden, a, cg, wn, &mut work, 0, 0, 0);
-            w3str1(&p, &t, a, cg, wn, self.depth[ip], 0, 0, &mut work, 0);
-            db.fill(0.);
-            dd.fill(0.);
-            w3sdb1(
-                &p,
-                a,
-                self.depth[ip],
-                avg.emean,
-                avg.fmean,
-                avg.wnmean,
-                &mut db,
-                &mut dd,
-                0,
-            );
-            let sidt = self.area[ip] * dt;
             let diag = (self.diagonal[ip] as usize - 1) * ns;
-            for s in 0..ns {
-                let jac = m.clats[ip] / cg[s / nth];
-                for (v, d) in [(db[s] * jac, dd[s].min(0.)), (work[s] * jac, work[ns + s])] {
-                    let (v, d) = if v > 0. { (2. * v, -d) } else { (-v, 2. * d) };
-                    rhs[o + s] += sidt * v;
-                    matrix[diag + s] -= sidt * d;
-                }
-            }
+            ww3_kernels::pdlib::source_node(
+                &params,
+                &m.sig,
+                &m.dden,
+                a,
+                cg,
+                wn,
+                self.depth[ip],
+                self.area[ip] * dt,
+                m.clats[ip],
+                &mut scratch,
+                &mut matrix[diag..diag + ns],
+                &mut rhs[o..o + ns],
+            );
         }
     }
 }
@@ -330,13 +286,13 @@ impl Domain {
             sum,
         } = work;
         assert_eq!(va.len(), rhs.len());
-        self.sources(m, dt, va, mat, rhs);
+        backend.sources(self, m, dt, va, mat, rhs);
         for (i, v) in va.iter_mut().enumerate() {
             let ip = i / ns;
             *v = *v / self.cg[ip * (nk + 2) + 1 + i % ns / nth] * m.clats[ip];
         }
         backend.transport(self, m, dt, va, mat, rhs);
-        self.refract(dt, mat);
+
         let sys = System {
             nth,
             dt,
@@ -364,7 +320,30 @@ pub trait Halo: ww3_kernels::pdlib::Exchange {
     fn outgoing(&self) -> &[usize];
     fn incoming(&self) -> &[usize];
 }
+pub fn source_params(m: &ModDef) -> ww3_kernels::pdlib::SourceParams {
+    ww3_kernels::pdlib::SourceParams {
+        nk: m.nk,
+        nth: m.nth,
+        sdbc1: m.sdbc1,
+        sdbc2: m.sdbc2,
+        fdonly: m.fdonly as u32,
+        fte: m.fte,
+        ftf: m.ftf,
+        ftwn: m.ftwn,
+    }
+}
 pub trait Solver {
+    fn sources(
+        &mut self,
+        d: &Domain,
+        m: &ModDef,
+        dt: f32,
+        va: &[f32],
+        matrix: &mut [f32],
+        rhs: &mut [f32],
+    ) {
+        d.sources(m, dt, va, matrix, rhs);
+    }
     fn transport(
         &mut self,
         d: &Domain,
@@ -375,6 +354,7 @@ pub trait Solver {
         rhs: &mut [f32],
     ) {
         d.transport(m, dt, va, matrix, rhs);
+        d.refract(dt, matrix);
     }
     fn writer(&self) -> bool {
         true

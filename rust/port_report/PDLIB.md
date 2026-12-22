@@ -66,7 +66,16 @@ headers differ from fork `c0eacbc4`. The LIMON grid and restart start
 with versions `2021-08-06` and `2021-05-28` on MetOcean, compared with
 `2024-11-25` and `2024-04-26` on the fork. The MetOcean solver also
 reaches its 1,000-sweep limit on steps where the fork converges earlier.
-The fork results below do not establish MetOcean parity.
+The fork results below do not establish MetOcean parity. On two CPU ranks
+the strict pair stopped at byte 43 in the grid header. Direct comparisons
+also differed for both restarts, gridded output and point output. A second
+`ww3_grid` run from the same inputs and executable produced a different
+`mod_def.ww3` starting at byte 415144. No files or bytes were excluded.
+
+To reproduce, set `WW3` to the MetOcean checkout at the stated pin and
+`bin` to its PDLIB build. Use the MPI pair command below with two ranks.
+Run `ww3_grid` again in a sibling directory with the same grid namelist
+and shared inputs, then compare the two model definitions with `cmp`.
 
 ## MPI and CUDA
 
@@ -93,13 +102,15 @@ One CUDA block processes a partition. Threads solve spectral bins in
 parallel. One lane accumulates signed changes in WW3 order. With MPI,
 only halo columns move between host and device between sweeps. Each
 step transfers the assembled system and spectrum to the GPU and returns
-the solution for host processing. In the current CUDA path the spatial transport contribution to
-the matrix and right-hand side is assembled on the GPU. Each spectral
-bin visits triangles in their original order. Source and refraction
-assembly remain on the CPU, with an intermediate matrix transfer at the
-transport boundary. (v) The shorter DTMAX=5 replay matched the four
-solver files at one and two CUDA ranks against the same fork. The strict
-grid mismatch persisted. Fully resident propagation and separate physical GPUs remain
+the solution for host processing. The CUDA path assembles DB1 and TR1 contributions per node in Rust,
+followed by spatial transport in triangle order and the diagonal
+refraction contribution per spectral bin. The host still orchestrates
+the kernels, converts action units and transfers intermediate matrices.
+(v) The CPU replay after sharing the source routine still matched all 60
+captured spectra. The earlier CUDA run with spatial transport matched
+the four solver files at one and two ranks on the 12-step fork case.
+The strict grid mismatch persisted.
+Fully resident propagation and separate physical GPUs remain
 unverified. The ledger keeps these paths at `translated`.
 
 Use the system MPI and 32-bit ParMETIS build in [VERSIONS.md](../../VERSIONS.md).

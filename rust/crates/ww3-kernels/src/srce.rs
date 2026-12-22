@@ -74,6 +74,7 @@ pub struct SrceParams {
 }
 
 /// The tables, read-only, one set for the grid.
+#[derive(Default)]
 pub struct SrceTables<'a> {
     /// `SIG(0:NK+1)`.
     pub sig: &'a [Real],

@@ -356,3 +356,83 @@ pub fn transport_coefficients(
     let delta: [f32; 3] = core::array::from_fn(|i| ((cr[i] - kp[i]) as f64 / den as f64) as f32);
     (kp, delta)
 }
+
+/// Parameters for the static-depth ST0 DB1 TR1 implicit source contribution.
+#[repr(C)]
+pub struct SourceParams {
+    pub nk: i32,
+    pub nth: i32,
+    pub sdbc1: f32,
+    pub sdbc2: f32,
+    pub fdonly: u32,
+    pub fte: f32,
+    pub ftf: f32,
+    pub ftwn: f32,
+}
+
+/// Assemble DB1 and TR1, in that order, for one node.
+#[allow(clippy::too_many_arguments)]
+pub fn source_node(
+    p: &SourceParams,
+    sig: &[f32],
+    dden: &[f32],
+    a: &[f32],
+    cg: &[f32],
+    wn: &[f32],
+    depth: f32,
+    sidt: f32,
+    clat: f32,
+    scratch: &mut [f32],
+    diag: &mut [f32],
+    rhs: &mut [f32],
+) {
+    use crate::{
+        spr1::{Spr1Params, w3spr1},
+        srce::{SrceParams, SrceTables, w3sdb1},
+        str1::w3str1,
+    };
+    let ns = (p.nk * p.nth) as usize;
+    let params = SrceParams {
+        nk: p.nk,
+        nth: p.nth,
+        nspec: ns as i32,
+        sdbc1: p.sdbc1,
+        sdbc2: p.sdbc2,
+        fdonly: p.fdonly,
+        spr: crate::sin4::Spr4Params {
+            fte: p.fte,
+            ftf: p.ftf,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mean = Spr1Params {
+        nk: p.nk,
+        nth: p.nth,
+        fte: p.fte,
+        ftf: p.ftf,
+        ftwn: p.ftwn,
+    };
+    let tables = SrceTables {
+        sig,
+        dden,
+        ..Default::default()
+    };
+    let (db, scratch) = scratch.split_at_mut(ns);
+    let (dd, work) = scratch.split_at_mut(ns);
+    let avg = w3spr1(&mean, sig, dden, a, cg, wn, work, 0, 0, 0);
+    w3str1(&params, &tables, a, cg, wn, depth, 0, 0, work, 0);
+    db.fill(0.);
+    dd.fill(0.);
+    w3sdb1(
+        &params, a, depth, avg.emean, avg.fmean, avg.wnmean, db, dd, 0,
+    );
+    for s in 0..ns {
+        let jac = clat / cg[s / p.nth as usize];
+        for (v, d) in [(db[s] * jac, dd[s].min(0.)), (work[s] * jac, work[ns + s])] {
+            let (v, d) = if v > 0. { (2. * v, -d) } else { (-v, 2. * d) };
+            rhs[s] += sidt * v;
+            diag[s] -= sidt * d;
+        }
+    }
+}
