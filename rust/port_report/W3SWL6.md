@@ -7,7 +7,7 @@ normalised spectrum, applied to every direction, and `S = D A`. Translated from 
 `ww3-libm` function: it uses `sqrtf`. `W3SWL4` of the same file is not ported.
 
 **Status: `routine`** in `rust/ports.tsv` for both: every captured call bit-identical, on the host and in compiled SPIR-V on
-lavapipe (ADR-0007). It is not called from `W3SRCE` yet, and it has run on no GPU ⚠.
+lavapipe (ADR-0007). (v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for the ww3-gpu model configuration on CPU and CUDA.
 
 `W3SRCE` calls it only when `SWL6S6` is true (`w3srcemd.F90:1329`). `SWL6S6 = SWLB1 > 0.` (`w3gridmd.F90:2254`) and the
 default `SWLB1` is `0.41E-02` (`:2133`), so every `ST6` run calls it unless `&SWL6 SWLB1` is set to zero or less. The second

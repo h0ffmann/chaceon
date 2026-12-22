@@ -16,4 +16,6 @@ CHACEON_SWITCH="$WW3_GPU/switches/switch_lab_mpi_ref1" \
 ```
 
 Mapped slopes and rotated coastlines remain unsupported. Iceberg and subgrid
-reflection, device runs and timing remain unchecked ⚠.
+reflection and timing remain unchecked ⚠.
+
+(v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for CPU and CUDA comparisons.

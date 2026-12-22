@@ -88,10 +88,10 @@ none) and `DATE%BOUNDARY = '19680606 000000' '43200' '19680611 000000'`: `nest01
 ## What stops
 
 - Pole and near-pole cells in `W3GFPT` and `W3GFCL` were not reached ⚠.
-- Boundary input under `mpirun` was not run ⚠: every rank reads `nest.ww3` and `W3XYP3` runs on the whole field, as with
-  `--threads`, which was. `just mpi-pair` ran only cases with no `nest.ww3`.
+- (v) The shallow boundary case passed with two MPI ranks on CPU and CUDA
+  against both references. See [W3PRO3](W3PRO3.md#structured-mpi-on-cuda).
 - A record with more spectra than the first: the Fortran writes past `ABPIN`, Rust stops.
-- `DUMP`, and `W3IOBC` under `PDLIB`, `SMC`, `RTD` and `DIST`: not in this switch.
+- `DUMP`, and `W3IOBC` under `PDLIB`, `SMC` and `RTD`: not in this switch.
 
 ## Timing
 

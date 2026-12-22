@@ -137,3 +137,100 @@ The cell for a point exactly on a node assumes `W3GFCL` walks a bucket's cells i
 ## Timing
 
 None: this is a laptop in Docker, and lavapipe says nothing about a GPU.
+
+## Structured MPI on CUDA
+
+(v) Each rank runs point kernels for its own sea points. Before W3XYP3,
+W3GATH packs remote bins on the device and stages them through host memory
+for MPI_Alltoallv. Each rank propagates its assigned components. W3SCAT
+reverses the exchange. Each rank still allocates the full device spectrum.
+The comparison used one RTX 4090 shared by the ranks. Multi-GPU scaling
+and GPU-aware MPI remain unverified ⚠.
+
+(v) With ww3-gpu's `switch_lab_mpi` and its Fortran path at `5123f40d`,
+CPU and CUDA matched at two and three ranks for `ww3_tp1.1` and
+`ww3_tp2.1`, and at four ranks for `ww3_tp2.1`. The latter case writes
+no point file. The [shallow boundary case](W3ULEV.md) matched at one
+and two ranks, and at two ranks against MetOcean 7.14 `92e2cf66`.
+
+Build the CUDA runner with `--features cuda,mpi` and the CPU shell with
+`--features mpi`. Use the matching reference grid and cold restart.
+For propagation, use the input namelists with the final restart requested
+as in `scripts/ww3_gpu_pair.sh`. For the shallow case also copy the
+reference boundary file. Run in fresh directories with absolute paths.
+
+```bash
+(cd "$ref" && mpirun -n "$n" "$bin/ww3_shel")
+for t in "$cpu" "$cuda"; do
+    cp "$ref"/{mod_def.ww3,restart.ww3,ww3_shel.nml} "$t/"
+    if test -f "$ref/nest.ww3"; then cp "$ref/nest.ww3" "$t/"; fi
+    if test "$t" = "$cpu"; then
+        mpirun -n "$n" "$release/ww3_shel" "$t"
+    else
+        mpirun -n "$n" "$release/cuda_shel" "$cubin" "$t"
+    fi
+    for f in out_grd out_pnt restart001; do
+        if test "$f" = out_pnt && ! test -e "$ref/$f.ww3" && ! test -e "$t/$f.ww3"; then continue; fi
+        cmp "$ref/$f.ww3" "$t/$f.ww3" || exit 1
+    done
+done
+```
+
+(v) The short homogeneous-wind replay in [W3OUTG](W3OUTG.md#homogeneous-wind-and-rank-local-vector-groups)
+matched MetOcean 7.14 `92e2cf66` and the ww3-gpu Fortran builds at
+`c0eacbc4` and `5123f40d` on CPU and
+CUDA at two and five ranks. Run the structured MPI
+commands above with that case's one-minute stop and final restart. Both
+rank counts matched the entire gridded, point and restart files. The
+five-rank run exercises a different scalar remainder on each side of the
+uneven point distribution.
+
+
+(v) The full six-hour homogeneous-wind CPU replay also matched MetOcean
+7.14 for `out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3`. Use the
+`ww3_tp2.15` input folder from that pin and the shared-memory switch.
+Apply `scripts/tp215_wind.sed`, keep the original stop time, and request
+the final restart at `20140310 060000`. Run the comparison above with
+one rank, the serial executables and the reference grid and cold restart.
+
+## Structured switch replays on 2026-12-22
+
+(v) On x86-64 Linux, the Fortran path of ww3-gpu's WW3 `c0eacbc4`,
+the Rust CPU shell and the Rust CUDA shell on one RTX 4090 wrote identical
+`out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3` for the runs below.
+Each shell read the same reference grid and initial restart. These are
+short switch checks. They do not establish full-duration parity, performance
+or execution of every conditional branch.
+
+| WW3 switch suffix | Case | MPI ranks |
+|---|---|---|
+| shrd, ompg, gfs | ww3_ts1 at 20 m | serial, one thread |
+| mpi, mpi_bt4, st6 | ww3_ts1 at 20 m | 1 |
+| mpi_ic1_is1, mpi_ic4 | ww3_ts1 at 20 m with ice | 1 |
+| mpi_tr1 | ww3_ts1 at 6 m | 1 |
+| mpi_ref1 | ww3_tp1.7 | 2 |
+| mpi_bt4, mpi_tr1, st6 | ww3_tp2.15 | 2 |
+| mpi_ic1_is1, mpi_ic4 | ww3_tp2.15 with ice | 2 |
+
+Use the `switch_lab_` prefix and the reference build for each row.
+Use the input directory and reference preparation from
+`scripts/ww3_gpu_pair.sh`. For ww3_ts1 use `default_20`, `default_6`
+or `iceweak_20` as indicated. Set the stop and restart to
+`19680606 001500` and the field interval to 900 seconds. The grid has one
+sea point. WW3 aborts with code 820 at two ranks. For ww3_tp1.7 set the
+stop and restart to `20120601 001500`. For ww3_tp2.15 use the short
+[W3OUTG procedure](W3OUTG.md#homogeneous-wind-and-rank-local-vector-groups).
+For ice, add homogeneous ICE_CONC and ICE_PARAM1 with one ICE record
+of 0.3 and one IC1 record of 0.00001 after the three wind records.
+For ST6 repeat with `WCC WCF WCH WCM` appended to TYPE%FIELD%LIST.
+Use the [MPI commands above](#structured-mpi-on-cuda) with
+`OMP_NUM_THREADS=1` and omit the MPI launcher for serial cases.
+Require all three output files for these cases.
+
+(v) The first ST6 CUDA run differed at byte 1091 of the ww3_ts1 field
+file. The point spectra and final restart matched. In WW3 `c0eacbc4`,
+`model/src/w3srcemd.F90:1025-1029,1815-1846` clears all four whitecap
+statistics only for ST4. ST6 updates WCH and retains the initial undefined
+values for WCC, WCF and WCM. The device binding now initializes that
+buffer before the first ST6 source dispatch. Both the one-rank ww3_ts1
+and two-rank ww3_tp2.15 runs with those diagnostics passed.

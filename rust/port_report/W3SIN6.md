@@ -13,8 +13,7 @@ other ports.
 **Status: `routine`** in `rust/ports.tsv` for `W3SIN6` and for each helper: every captured call bit-identical, on the
 host in call and batch layouts and in compiled SPIR-V on lavapipe (ADR-0007). The helpers are compared through
 `W3SIN6`, since gfortran inlines `LFACTOR` into it and `TAU_WAVE_ATMOS`, `IRANGE` and `TAUWINDS` have no other caller
-at the pin (v, `grep -rn` over `model/src` finds no other caller). It is not called from `W3SRCE` (`srce.rs`), and `ww3_grid` and the
-host read `switch_chaceon_shrd`'s layout only ⚠. It has run on no GPU ⚠.
+at the pin (v, `grep -rn` over `model/src` finds no other caller). (v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for the ww3-gpu model configuration on CPU and CUDA.
 
 ## Arguments
 
@@ -225,4 +224,12 @@ CHACEON_SWITCH="$WW3_GPU/switches/switch_lab_st6" \
   bash scripts/ww3_gpu_pair.sh "$WW3" "$ST6_BIN" default_20 default_2500 light_2500 storm_6
 ```
 
-Device execution and performance of this combination remain unchecked ⚠.
+Performance remains unchecked ⚠.
+
+(v) The full 36-hour `default_20` run also matched WW3 `c0eacbc4` on
+one MPI rank on CPU and RTX 4090 CUDA. Use the [structured switch
+procedure](W3PRO3.md#structured-switch-replays-on-2026-12-22) with the
+original stop and final restart at `19680607 120000` and the original
+hourly field interval. Each run read the same reference grid and cold
+restart. The complete `out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3`
+files passed `cmp` after the whitecap initialization change.

@@ -7,7 +7,7 @@ the test is `:199-202`, the computation `:210-220`). Kernel: `rust/crates/ww3-ke
 function: it uses `expf` and `sqrtf`.
 
 **Status: `routine`** in `rust/ports.tsv`: every captured call bit-identical, on the host and in compiled SPIR-V on lavapipe
-(ADR-0007). It is not called from `W3SRCE` (`w3srcemd.F90:1147`), and it has run on no GPU ⚠.
+(ADR-0007). (v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for the ww3-gpu model configuration on CPU and CUDA.
 
 ## Arguments
 

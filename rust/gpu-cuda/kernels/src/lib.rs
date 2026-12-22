@@ -516,7 +516,7 @@ pub unsafe fn srce(
 /// Each pointer holds its length, and each thread writes only its own block.
 #[kernel]
 #[allow(improper_ctypes_definitions, clippy::too_many_arguments)]
-pub unsafe fn xyp3_bnd(
+pub unsafe fn xyp3_dist(
     p: &Xyp3Params,
     comps: u32,
     yfirst: u32,
@@ -579,9 +579,10 @@ pub unsafe fn xyp3_bnd(
     isbpi: &[i32],
     bbpi0: &[Real],
     bbpin: &[Real],
+    owned: *const u32,
 ) {
     let comp = thread::index_1d() as usize;
-    if comp as u32 >= comps {
+    if comp as u32 >= comps || (!owned.is_null() && unsafe { *owned.add(comp) } == 0) {
         return;
     }
     let vq = unsafe { core::slice::from_raw_parts_mut(vq, vq_len) };
@@ -1170,4 +1171,26 @@ pub unsafe fn ulev(
     let ta = unsafe { core::slice::from_raw_parts_mut(ta, ta_len) };
     let va = unsafe { core::slice::from_raw_parts_mut(va, va_len) };
     ww3_kernels::ulev::remap(p, thread::index_1d() as usize, action, dsip, old_wn, old_cg, wn, cg, ta, va);
+}
+
+
+/// Pack or unpack the remote part of W3GATH and W3SCAT. The rank keeps
+/// local component/point intersections in the resident spectrum.
+///
+/// # Safety
+/// Each of the count distinct indices lies inside VA. The packed buffer
+/// has count entries and does not overlap VA.
+#[kernel]
+pub unsafe fn transpose_va(va: *mut Real, indices: *const u32, packed: *mut Real, count: u32, unpack: u32) {
+    let i = thread::index_1d() as usize;
+    if i < count as usize {
+        unsafe {
+            let slot = va.add(*indices.add(i) as usize);
+            if unpack != 0 {
+                *slot = *packed.add(i);
+            } else {
+                *packed.add(i) = *slot;
+            }
+        }
+    }
 }
