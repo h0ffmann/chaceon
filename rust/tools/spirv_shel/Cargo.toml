@@ -14,6 +14,7 @@ ww3-kernels = { path = "../../crates/ww3-kernels" }
 
 [features]
 cuda = []
+pdlib-mpi = ["ww3-host/pdlib-mpi"]
 
 [[bin]]
 name = "cuda_shel"

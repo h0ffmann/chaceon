@@ -12,3 +12,4 @@ ww3-kernels = { path = "../../crates/ww3-kernels" }
 
 [features]
 mpi = ["ww3-host/mpi"]
+pdlib-mpi = ["mpi","ww3-host/pdlib-mpi"]

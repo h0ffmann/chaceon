@@ -7,7 +7,7 @@ use ww3_kernels::real::Real;
 use ww3_kernels::sin4::{Sin4Out, Spr4Out};
 use ww3_kernels::srce::{SrceOut, SrceParams, SrcePoint, SrceTables, work_lens, work_small};
 
-fn bytes<T>(v: &[T]) -> &[u8] {
+pub(super) fn bytes<T>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), size_of_val(v)) }
 }
 
@@ -136,8 +136,7 @@ impl Device for Gpu {
             self.scratch(w, 50, n * 16);
             self.scratch(w, 51, n * size_of::<Sin4Out>());
             self.scratch(w, 52, n * size_of::<Spr4Out>());
-            // BEDFORM: the run reads mod_def.ww3 for BT1 only, which never touches it.
-            self.scratch(w, 55, 4);
+            self.scratch(w, 55, if p.btopt == ww3_kernels::srce::SRCE_BT4 { n * 3 * 4 } else { 4 });
         }
         self.run(w, n);
         self.get(w, 27, out);

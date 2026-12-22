@@ -18,7 +18,7 @@ Fortran resolves them from the working directory, and writes `<dir>/mod_def.ww3`
 | `rust/crates/ww3-host/src/gridsru.rs` | the grid search utility, for output boundary points |
 | `rust/tools/ww3_grid/src/main.rs` | the binary; `--roundtrip <in> <out>` reads and writes a `mod_def.ww3` |
 
-**Status: `host`** (ADR-0005) on the 28 cases below, for `RECT` and `CURV` grids from `ww3_grid.nml`. `UNST` and `SMCG`
+**Status: `host`** (ADR-0005) on the 28 cases below, for `RECT` and `CURV` grids from `ww3_grid.nml`. `UNST` without PDLIB and `SMCG`
 grids, the old `ww3_grid.inp`, `IDFM` 2 and 3 (formatted and unformatted data files), tripole closure and a target
 near a pole stop with a message. Nothing here ran on a GPU; this is a host program.
 
@@ -101,7 +101,7 @@ Each fault was restored and `diff` of the saved copy was empty; `ww3_ts1`, `ww3_
 
 **Stops with a message, not translated:**
 
-- `GRID%TYPE` `UNST` and `SMCG`; the old `ww3_grid.inp` input; `IDFM` 2 and 3 (formatted with a `FORMAT`, and unformatted
+- `GRID%TYPE` `UNST` without PDLIB and `SMCG`; the old `ww3_grid.inp` input; `IDFM` 2 and 3 (formatted with a `FORMAT`, and unformatted
   data files); `FROM` other than `NAME` or `PART`; an obstruction file sharing the depth file's unit; tripole closure;
   a slash or a quoted item in a list-directed read, and a null value written `r*` (consecutive commas are read as one
   separator, where Fortran leaves the item unchanged ⚠); an output boundary point in a cell within 10 degrees
@@ -142,4 +142,49 @@ just grid-pair ww3_tp2.4 curv
 GRID_VARIANT=filipot just grid-pair ww3_ts1
 just grid-all
 just iogr-roundtrip work/grid/ww3_tp2.2
+```
+
+## PDLIB regional mesh at WW3@c0eacbc4
+
+The separate `--switch` path reads a regional spherical Gmsh 2 ASCII mesh,
+orders its triangles, computes edge lengths and inward normals, and marks
+boundary directions. It uses explicit boundary points and IMPTOTAL.
+See `model/src/w3triamd.F90:133-368,872-1098,1227-1296,2906-2975`
+and `model/src/w3iogrmd.F90:797-878` at that pin.
+
+(v) On x86 Linux with one rank, the cold restart matched. The strict
+grid comparison **failed**. All differences were in SI and CCON in the
+mesh record. PDLIB bypasses AREA_SI (`w3triamd.F90:359-365,1391-1405`).
+WW3 wrote different bytes in those arrays on repeated runs. Rust
+initializes the unused slots to zero. With Rust's grid and restart,
+the **Fortran** solver reproduced both WW3 output files byte for byte.
+See [the implicit solver report](PDLIB.md) for the subsequent Rust propagation comparison.
+
+Use the ww3-gpu checkout in `$WW3_GPU`, its pinned fork in `$WW3`
+and the PDLIB binary directory in `$bin`. Run from the Chaceon root.
+
+```bash
+set -eu
+export OMP_NUM_THREADS=1
+cargo build --manifest-path rust/Cargo.toml --release -p ww3_grid -p ww3_strt
+tools=$PWD/rust/target/release
+d=$(mktemp -d)
+cp -RL "$WW3/regtests/ww3_tp2.6/input" "$d/input"
+for name in ref repeat mixed; do
+    mkdir "$d/$name"
+    cp "$d/input/ww3_grid_pdlib.nml" "$d/$name/ww3_grid.nml"
+    cp "$d/input/"{ww3_strt.inp,ww3_shel.nml} "$d/$name/"
+done
+for name in ref repeat; do
+    (cd "$d/$name" && "$bin/ww3_grid" && "$bin/ww3_strt" && "$bin/ww3_shel")
+done
+"$tools/ww3_grid" --switch "$WW3_GPU/switches/switch_lab_pdlib" "$d/mixed"
+"$tools/ww3_strt" "$d/mixed"
+(cd "$d/mixed" && "$bin/ww3_shel")
+for f in restart out_grd out_pnt; do
+    cmp "$d"/{ref,repeat}/"$f.ww3"
+    cmp "$d"/{ref,mixed}/"$f.ww3"
+done
+cmp -l "$d"/{ref,repeat}/mod_def.ww3 || echo 'WW3 grids differ'
+cmp "$d"/{ref,mixed}/mod_def.ww3
 ```

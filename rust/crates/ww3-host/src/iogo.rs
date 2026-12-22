@@ -35,7 +35,7 @@ impl Flags {
 }
 
 /// `W3FLDTOIJ`, for the fields written here.
-const IDS: [(&str, usize, usize); 80] = [
+const IDS: [(&str, usize, usize); 82] = [
     ("SKW", 8, 7), ("EMB", 8, 8), ("EMC", 8, 9),
     ("DPT", 1, 1), ("CUR", 1, 2), ("WND", 1, 3), ("AST", 1, 4), ("WLV", 1, 5),
     ("HS", 2, 1), ("LM", 2, 2), ("T02", 2, 3), ("T0M1", 2, 4), ("T01", 2, 5), ("FP", 2, 6),
@@ -46,7 +46,7 @@ const IDS: [(&str, usize, usize); 80] = [
     ("FOC", 6, 4), ("TUS", 6, 5), ("USS", 6, 6), ("P2S", 6, 7), ("P2L", 6, 9), ("DTD", 9, 1),
     ("FC", 9, 2), ("CFX", 9, 3), ("UST", 5, 1), ("WCC", 5, 7), ("WCF", 5, 8), ("WCH", 5, 9),
     ("WCM", 5, 10), ("ABR", 7, 1), ("UBR", 7, 2), ("MSS", 8, 1), ("MSC", 8, 2), ("MSD", 8, 3),
-    ("MCD", 8, 4), ("QP", 8, 5), ("FBB", 7, 4), ("ICE", 1, 6), ("WBT", 2, 17), ("USF", 6, 8),
+    ("MCD", 8, 4), ("QP", 8, 5), ("QKK", 8, 6), ("CFD", 9, 4), ("FBB", 7, 4), ("ICE", 1, 6), ("WBT", 2, 17), ("USF", 6, 8),
     ("PHS", 4, 1), ("PTP", 4, 2), ("PLP", 4, 3), ("PDIR", 4, 4), ("PSPR", 4, 5), ("PWS", 4, 6), ("PDP", 4, 7),
     ("PQP", 4, 8), ("PPE", 4, 9), ("PGW", 4, 10), ("PSW", 4, 11), ("PTM10", 4, 12), ("PT01", 4, 13),
     ("PT02", 4, 14), ("PEP", 4, 15), ("TWS", 4, 16), ("PNR", 4, 17),
@@ -66,6 +66,7 @@ pub fn ids(list: &str, m: &ModDef) -> Flags {
         if e.1 == 8 && (7..=9).contains(&e.2) {
             assert!(m.is_ww3_gpu(), "{name} requires the ww3-gpu grid format");
         }
+        if matches!((e.1,e.2), (8,6)|(9,4)) { assert!(m.gtype == 3, "{name} requires PDLIB"); }
         f.set(e.1, e.2, true);
     }
     for i in 1..=5 {
@@ -186,6 +187,7 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
         q.us3 = vec![0.; 2 * nus];
     }
     let (mut abr, mut ubr): (Real, Real) = (0., 0.);
+    let mut peak_integral = 0.;
     let mut ebd = vec![0.; nk];
     let (mut ab, mut abx, mut aby, mut abxx, mut abyy, mut abxy): (Real, Real, Real, Real, Real, Real) = (0., 0., 0., 0., 0., 0.);
     for ik in 1..=nk {
@@ -219,6 +221,7 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
         ewn += e / wn[ik];
         etr += e / sig[ik];
         et1 += e * sig[ik];
+        if m.is_ww3_gpu() && f.on(8,5) { peak_integral += e*e*sig[ik]/m.dsii[ik-1]; }
         et02 += e * sq(sig[ik]);
         etx += abx * factor;
         ety += aby * factor;
@@ -327,7 +330,7 @@ fn outg(m: &ModDef, f: &Flags, g: &Input, isea: usize, ef: &mut [Real], th1m: &m
     if sta > 0 {
         q.hs = 4. * et.sqrt();
         if et > 1.0e-7 {
-            q.qp = (2. / sq(et)) * eet1 * sq(TPIINV);
+            q.qp = if m.is_ww3_gpu() { (2. / sq(et)) * peak_integral } else { (2. / sq(et)) * eet1 * sq(TPIINV) };
             q.wlm = ewn / et * TPI;
             q.t0m1 = etr / et * TPI;
             q.ths = RADE * 0f32.max(2. * (1. - 0f32.max((sq(etx) + sq(ety)) / sq(et)).sqrt())).sqrt();
@@ -860,6 +863,9 @@ impl Grd {
                         let values = sea(&|i| gone(i, true, self.bias[i][ifj - 7]));
                         self.reals(values.into_iter());
                     }
+                    // pdlib_field_vec.F90:1357-1373,1800-1816 has no QKK gather.
+                    // The block implicit scheme does not call W3KTP3 to set CFLTHMAX.
+                    (8, 6) | (9, 4) => w(vec![UNDEF; nsea]),
                     (8, 5) => w(on(|p| p.qp, true)),
                     (4, 1..=15) => {
                         let f = ifj - 1;

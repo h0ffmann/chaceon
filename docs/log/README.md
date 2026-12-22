@@ -2,6 +2,8 @@
 
 One dated entry per thing tried, negative results included. Append; never rewrite.
 
+- [2026-12-21: PDLIB on MPI and CUDA](2026-12-21-pdlib-mpi.md)
+- [2026-12-21: PDLIB implicit solve](2026-12-21-pdlib.md)
 - [2026-12-21: ww3-gpu CPU and CUDA comparisons](2026-12-21-ww3-gpu.md)
 - [2026-11-03: track output, ww3_trck and ww3_trnc byte-identical](2026-11-03-track-output.md)
 - [2026-11-02: water levels, ice and boundary input in a run; ww3_bound byte-identical](2026-11-02-level-ice-boundary.md)

@@ -89,6 +89,7 @@ impl Rec<'_> {
 /// The grid: every field of `mod_def.ww3` this port reads.
 #[derive(Default)]
 pub struct ModDef {
+    pub(crate) mesh: Option<crate::mesh::Mesh>,
     /// `IDSTR` and `VERGRD`, the 35 and 10 characters of the first record.
     pub idstr: String,
     pub vergrd: String,
@@ -189,6 +190,14 @@ pub struct ModDef {
     pub btbeta: f32,
     /// WW3@5123f40d model/src/w3iogrmd.F90:923. Absent at MetOcean 92e2cf66.
     pub ic_numerics: Option<bool>,
+    pub st6: ww3_kernels::st6::Params,
+    pub fld2: Option<(i32, [f32; 4])>,
+    pub is1: Option<[f32; 2]>,
+    pub ic4: Option<[f32; 2]>,
+    pub ref1: Option<[f32; 10]>,
+    pub rref: [i32; 4],
+    pub reflc: Vec<[f32; 4]>,
+    pub refld: Vec<[i32; 6]>,
     pub rwindc: Option<f32>,
     /// WW3@5123f40d model/src/w3iogrmd.F90:1540-1581, :1649-1651.
     pub sintailpar: Vec<f32>,
@@ -292,6 +301,10 @@ pub struct ModDef {
     pub snls2: f32,
     pub snls3: f32,
     pub sbtc1: f32,
+    pub sbtcx: [f32; 10],
+    pub sed_d50: Vec<f32>,
+    pub sed_psic: Vec<f32>,
+    pub erftable: Vec<f32>,
     pub sdbc1: f32,
     pub sdbc2: f32,
     pub fdonly: bool,
@@ -314,6 +327,14 @@ impl ModDef {
     }
 
     pub fn read(path: &str) -> Self {
+        Self::read_grid(path, false)
+    }
+
+    pub(crate) fn read_model(path: &str) -> Self {
+        Self::read_grid(path, true)
+    }
+
+    fn read_grid(path: &str, allow_mesh: bool) -> Self {
         let mut r = Records::open(path);
         let mut m = ModDef::default();
 
@@ -341,7 +362,7 @@ impl ModDef {
         let gtype = c.i();
         m.flagll = c.i() != 0;
         m.iclose = c.i();
-        assert!(gtype == 1 || gtype == 2, "only rectilinear and curvilinear grids are implemented");
+        assert!((1..=3).contains(&gtype), "unknown grid type {gtype}");
         m.gtype = gtype;
         c.done("GTYPE");
 
@@ -358,6 +379,39 @@ impl ModDef {
                     m.ygrd.push(m.y0 + iy as f32 * m.sy);
                 }
             }
+        } else if gtype == 3 {
+            // W3IOGR, UNGTYPE. Preserve double precision coordinates for IS_IN_UNGRID.
+            assert!(allow_mesh && m.is_ww3_gpu(), "unstructured grids require the PDLIB model reader");
+            assert_eq!(ny, 1);
+            assert_eq!(c.len(), 136, "unexpected PDLIB solver record");
+            let mut mesh = crate::mesh::Mesh::default();
+            mesh.solver = c.b.to_vec();
+            c.skip(60);
+            let nt = c.i() as usize;
+            assert_eq!(c.i() as usize, 3*nt);
+            mesh.max_conn = c.i();
+            assert_eq!(c.i(), 0, "unexpected global PDLIB connectivity");
+            c = r.next();
+            (m.x0, m.y0, m.sx, m.sy) = (c.f(), c.f(), c.f(), c.f());
+            let _dxymax = c.f();
+            mesh.xy = (0..nx).map(|_| [c.d(), 0.]).collect();
+            for xy in &mut mesh.xy { xy[1] = c.d(); }
+            m.xgrd = mesh.xy.iter().map(|p| p[0] as f32).collect();
+            m.ygrd = mesh.xy.iter().map(|p| p[1] as f32).collect();
+            mesh.triangles = (0..nt).map(|_| std::array::from_fn(|_| c.i() as usize - 1)).collect();
+            // The implicit solver reconstructs local geometry in single precision.
+            // Skip global TRIA, LEN, IEN, ANGLE0, ANGLE, SI and extrema,
+            // then INDEX_CELL, CCON, COUNTCON, IE_CELL and POS_CELL.
+            c.skip(104 * nt + 8 * nx + 12 + 4 * (3 * nx + 1 + 6 * nt));
+            mesh.status = (0..nx).map(|_| {
+                let s = i16::from_be_bytes(c.b[c.p..c.p+2].try_into().unwrap());
+                c.skip(2);
+                s
+            }).collect();
+            c.skip(2*nx);
+            mesh.directions = c.b[c.p..c.p+nx*nth].to_vec();
+            c.skip(nx*nth + 4*(nx+1+9*nt));
+            m.mesh = Some(mesh);
         } else {
             m.xgrd = c.fs(ny * nx);
             m.ygrd = c.fs(ny * nx);
@@ -425,6 +479,11 @@ impl ModDef {
         let mut c = r.next();
         m.gridshift = c.d();
         c.done("GRIDSHIFT");
+        if gtype == 3 {
+            let mut c = r.next();
+            let _nitersec1 = c.i();
+            c.done("NITERSEC1");
+        }
 
         let mut c = r.next();
         m.mapwn = c.is(nfull);
@@ -492,87 +551,148 @@ impl ModDef {
         m.delab = c.f();
         m.fwtable = c.fs(301);
         c.done("FACP");
+        if gtype == 3 {
+            assert!(m.fnames[..4].iter().all(|name| name == "Not defined"), "expected LN0 ST0 NL0 BT0");
+            let mut c = r.next();
+            (m.sdbc1, m.sdbc2, m.fdonly) = (c.f(), c.f(), c.i() != 0);
+            c.done("SDBC1");
+            let mut c = r.next();
+            (m.wdcg, m.wdth) = (c.f(), c.f());
+            c.done("WDCG");
+            assert!(r.try_next().is_none(), "unsupported PDLIB source records");
+            return m;
+        }
 
         let mut c = r.next();
         if c.len() == 4 {
             m.rwindc = Some(c.f());
             c = r.next();
         }
-        (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
-        c.done("SLNC1");
-
-        let mut c = r.next();
-        m.zzwnd = c.f();
-        m.aalpha = c.f();
-        m.zz0max = c.f();
-        m.bbeta = c.f();
-        m.ssinthp = c.f();
-        m.zzalp = c.f();
-        m.ttauwshelter = c.f();
-        m.sswellfpar = c.i();
-        m.sswellf = c.fs(7);
-        m.ssinbr = c.f();
-        m.zz0rat = c.f();
-        m.ssdsc = c.fs(21);
-        m.ssdsiso = c.i();
-        m.ssdsbr = c.f();
-        m.ssdsbt = c.f();
-        m.ssdsbm = c.fs(5);
-        m.ssdsp = c.f();
-        m.ssdscos = c.f();
-        m.ssdsdth = c.f();
-        m.wwnmeanp = c.f();
-        m.wwnmeanptail = c.f();
-        m.sstxftf = c.f();
-        m.sstxftftail = c.f();
-        m.sstxftwn = c.f();
-        c.f(); // SSTXFTF again
-        c.f(); // SSTXFTWN again
-        m.ssdsbrf1 = c.f();
-        m.ssdsbrf2 = c.f();
-        m.ssdsbrfdf = c.i();
-        m.ssdsbck = c.f();
-        m.ssdsabk = c.f();
-        m.ssdspbk = c.f();
-        m.ssdsbint = c.f();
-        m.ffxpm = c.f();
-        m.ffxfm = c.f();
-        m.ffxfa = c.f();
-        m.ssdshck = c.f();
+        if c.len() == (14 + 10 * (m.nsea as usize + 1)) * 4 {
+            m.rref = c.is(4).try_into().unwrap();
+            m.ref1 = Some(c.fs(10).try_into().unwrap());
+            m.reflc = (0..=m.nsea).map(|_| std::array::from_fn(|_| c.f())).collect();
+            m.refld = (0..=m.nsea).map(|_| std::array::from_fn(|_| c.i())).collect();
+            c.done("REF1");
+            c = r.next();
+        }
+        if m.fnames[10] == "Ice sink term (empirical)" {
+            assert_eq!(c.i(), 1, "only IC4 method 1 is implemented");
+            c.fs(16 + 16 + 5);
+            m.ic4 = Some([c.f(), c.f()]);
+            c.done("IC4");
+            c = r.next();
+        }
         let split = m.is_ww3_gpu();
-        if !split {
-            m.read_stress(&mut c);
-            m.tauhft2 = c.fs(101 * 201 * 51);
+        let st6 = m.fnames[1] == "BYDB input and dissipation";
+        if st6 {
+            m.st6.drag = c.f();
+            c.done("FLX4");
+            c = r.next();
         }
-        m.iktab = c.is(nk * NDTAB);
-        m.dcki = c.fs(NKHS * NKD);
-        m.qbi = c.fs(NKHS * NKD);
-        // SATINDICES and SATWEIGHTS are (NTH-1, NTH) here, read from what is left of the record.
-        let left = c.len() - c.p;
-        let sat = left - 4 - nspec * nspec * 4 - if split { 15 * 4 } else { 0 };
-        assert_eq!(sat % (8 * nth), 0, "invalid ST4 saturation table");
-        m.sat_n = (sat / 8 / nth) as i32;
-        m.satindices = c.is(sat / 8);
-        m.satweights = c.fs(sat / 8);
-        m.dikcumul = c.i();
-        m.cumulw = c.fs(nspec * nspec);
-        if split {
-            m.sintailpar = c.fs(5);
-            m.capchnk = c.fs(10);
-            assert!(m.sintailpar[0] > 0.5, "non-tabulated ST4 tail is not implemented");
+        let gfs = m.fnames[0] == "------------------------------";
+        if !gfs {
+            (m.slnc1, m.fspm, m.fshf) = (c.f(), c.f(), c.f());
+            c.done("SLNC1");
+            c = r.next();
         }
-        c.done("ST4");
-        if split {
-            let mut c = r.next();
-            m.read_stress(&mut c);
-            c.done("TAUT");
-            if m.ttauwshelter > 0. {
-                let mut c = r.next();
+        if st6 {
+            let q = &mut m.st6;
+            q.enabled = 1;
+            q.input.sin6a0 = c.f();
+            q.input.ww3_gpu = 1;
+            q.diss.sds6et = c.i();
+            q.diss.sds6a1 = c.f();
+            q.diss.sds6a2 = c.f();
+            q.diss.sds6p1 = c.i();
+            q.diss.sds6p2 = c.i();
+            q.swell_on = c.i() as u32;
+            q.swell.swl6b1 = c.f();
+            q.swell.swl6cstb1 = c.i();
+            q.input.sin6ws = c.f();
+            q.fc = c.f();
+            q.chk = [c.f(), c.f(), c.f(), c.f()];
+            q.cap = c.i() as u32;
+            c.done("ST6");
+            q.fxfm = m.fxfm;
+            q.fxpm = m.fxpm;
+            q.nk10 = ww3_kernels::sin6::nk10hz(m.nk, m.sig[1], m.xfr) as u32;
+            (q.input.nk, q.input.nth, q.input.nspec, q.input.dth, q.input.xfr) = (m.nk, m.nth, m.nk*m.nth, m.dth, m.xfr);
+            (q.diss.nk, q.diss.nth, q.diss.dth, q.diss.xfr) = (m.nk, m.nth, m.dth, m.xfr);
+            (q.swell.nk, q.swell.nth, q.swell.dth) = (m.nk, m.nth, m.dth);
+            q.means = ww3_kernels::spr6::Spr6Params { nk:m.nk, nth:m.nth, dth:m.dth, fte:m.fte, ftf:m.ftf, ftwn:m.ftwn };
+        } else {
+            m.zzwnd = c.f();
+            m.aalpha = c.f();
+            m.zz0max = c.f();
+            m.bbeta = c.f();
+            m.ssinthp = c.f();
+            m.zzalp = c.f();
+            m.ttauwshelter = c.f();
+            m.sswellfpar = c.i();
+            m.sswellf = c.fs(7);
+            m.ssinbr = c.f();
+            m.zz0rat = c.f();
+            m.ssdsc = c.fs(21);
+            m.ssdsiso = c.i();
+            m.ssdsbr = c.f();
+            m.ssdsbt = c.f();
+            m.ssdsbm = c.fs(5);
+            m.ssdsp = c.f();
+            m.ssdscos = c.f();
+            m.ssdsdth = c.f();
+            m.wwnmeanp = c.f();
+            m.wwnmeanptail = c.f();
+            m.sstxftf = c.f();
+            m.sstxftftail = c.f();
+            m.sstxftwn = c.f();
+            c.f(); // SSTXFTF again
+            c.f(); // SSTXFTWN again
+            m.ssdsbrf1 = c.f();
+            m.ssdsbrf2 = c.f();
+            m.ssdsbrfdf = c.i();
+            m.ssdsbck = c.f();
+            m.ssdsabk = c.f();
+            m.ssdspbk = c.f();
+            m.ssdsbint = c.f();
+            m.ffxpm = c.f();
+            m.ffxfm = c.f();
+            m.ffxfa = c.f();
+            m.ssdshck = c.f();
+            if !split {
+                m.read_stress(&mut c);
                 m.tauhft2 = c.fs(101 * 201 * 51);
-                c.done("TAUHFT2");
             }
-        }
+            m.iktab = c.is(nk * NDTAB);
+            m.dcki = c.fs(NKHS * NKD);
+            m.qbi = c.fs(NKHS * NKD);
+            // SATINDICES and SATWEIGHTS are (NTH-1, NTH) here, read from what is left of the record.
+            let left = c.len() - c.p;
+            let sat = left - 4 - nspec * nspec * 4 - if split { 15 * 4 } else { 0 };
+            assert_eq!(sat % (8 * nth), 0, "invalid ST4 saturation table");
+            m.sat_n = (sat / 8 / nth) as i32;
+            m.satindices = c.is(sat / 8);
+            m.satweights = c.fs(sat / 8);
+            m.dikcumul = c.i();
+            m.cumulw = c.fs(nspec * nspec);
+            if split {
+                m.sintailpar = c.fs(5);
+                m.capchnk = c.fs(10);
+                assert!(m.sintailpar[0] > 0.5, "non-tabulated ST4 tail is not implemented");
+            }
+            c.done("ST4");
+            if split {
+                let mut c = r.next();
+                m.read_stress(&mut c);
+                c.done("TAUT");
+                if m.ttauwshelter > 0. {
+                    let mut c = r.next();
+                    m.tauhft2 = c.fs(101 * 201 * 51);
+                    c.done("TAUHFT2");
+                }
+            }
 
+        }
         let mut c = r.next();
         (m.snlc1, m.lam, m.kdcon, m.kdmn) = (c.f(), c.f(), c.f(), c.f());
         (m.snls1, m.snls2, m.snls3) = (c.f(), c.f(), c.f());
@@ -583,16 +703,52 @@ impl ModDef {
         c.done("SNLC1");
 
         let mut c = r.next();
-        m.sbtc1 = c.f();
-        c.done("SBTC1");
+        if m.fnames[3] == "SHOWEX" {
+            m.sbtcx.copy_from_slice(&c.fs(10));
+            m.sed_d50 = c.fs(nsea + 1);
+            m.sed_psic = c.fs(nsea + 1);
+            c.done("SBTCX");
+            m.erftable = vec![0.; 301];
+            if m.is_ww3_gpu() {
+                // WW3@c0eacbc4 w3sbt4md.F90:300-308. Round erf to binary32
+                // before forming the probability. The positive series for |x| <= 4
+                // avoids cancellation at the ends of the table.
+                for (i, entry) in m.erftable.iter_mut().enumerate() {
+                    let x = (-4. + i as f32 * ww3_kernels::sbt4::delxerf()) as f64;
+                    let (mut term, mut sum) = (1., 1.);
+                    for n in 1.. {
+                        term *= 2. * x * x / (2 * n + 1) as f64;
+                        if sum + term == sum { break; }
+                        sum += term;
+                    }
+                    let erf = (std::f64::consts::FRAC_2_SQRT_PI * x * (-x * x).exp() * sum) as f32;
+                    *entry = (1. + erf) / 2.;
+                }
+            } else {
+                ww3_kernels::sbt4::tabu_erf(&mut m.erftable);
+            }
+        } else {
+            m.sbtc1 = c.f();
+            c.done("SBTC1");
+        }
 
         let mut c = r.next();
         (m.sdbc1, m.sdbc2) = (c.f(), c.f());
         m.fdonly = c.i() != 0;
         c.done("SDBC1");
         let mut c = r.next();
+        if m.fnames[10] == "Ice sink term (uniform k_i)" {
+            m.is1 = Some([c.f(), c.f()]);
+            c.done("SIS1");
+            c = r.next();
+        }
         (m.wdcg, m.wdth) = (c.f(), c.f());
         c.done("WDCG");
+        if gfs {
+            let mut c = r.next();
+            m.fld2 = Some((c.i(), [c.f(), c.f(), c.f(), c.f()]));
+            c.done("FLD2");
+        }
         m
     }
 
@@ -706,6 +862,7 @@ impl ModDef {
 
     pub fn srce(&self, snl: Snl1Params, flogrd: (bool, bool)) -> SrceParams {
         let mut p = SrceParams {
+            tr1: (self.fnames[5] == "------------------------------") as u32,
             nk: self.nk,
             nth: self.nth,
             nspec: self.nk * self.nth,
@@ -731,13 +888,33 @@ impl ModDef {
             sdbc1: self.sdbc1,
             sdbc2: self.sdbc2,
             snl,
-            sds: self.sds4(flogrd),
-            sin: self.sin4(),
-            spr: self.spr4(),
-            // mod_def.ww3 is read for switch_chaceon_shrd's layout only, so BT1.
-            btopt: SRCE_BT1,
+            st6: self.st6,
+            sds: if self.st6.enabled != 0 { Default::default() } else { self.sds4(flogrd) },
+            sin: if self.st6.enabled != 0 { Sin4Params { ww3_gpu: 1, ..Default::default() } } else { self.sin4() },
+            spr: if self.st6.enabled != 0 { Default::default() } else { self.spr4() },
+            btopt: if self.sed_d50.is_empty() { SRCE_BT1 } else { ww3_kernels::srce::SRCE_BT4 },
+            sbt4: ww3_kernels::sbt4::Sbt4Params {
+                ww3_gpu: self.is_ww3_gpu() as u32,
+                nk: self.nk, nth: self.nth, sbtcx: self.sbtcx, delab: self.delab,
+                delxerf: ww3_kernels::sbt4::delxerf(),
+            },
             ..Default::default()
         };
+        if let Some((choice, tail)) = self.fld2 {
+            let mut nkt = self.nk as u32;
+            let top = self.sig[self.nk as usize];
+            let mut k = 0.5 * (top * top / ww3_kernels::constants::GRAV);
+            assert!(self.xfr > 1. && k > 0.);
+            while k < 366. {
+                nkt += 1;
+                assert!(nkt < 100000, "FLD2 tail exceeds grid capacity");
+                k *= self.xfr * self.xfr;
+            }
+            p.fld2 = ww3_kernels::fld2::Params {
+                enabled: 1, nkt: nkt + 1, choice, tail, xfr: self.xfr, facsd: self.facsd, fttr: self.fttr,
+                thoff: self.th[0] / self.dth,
+            };
+        }
         p.icescales.copy_from_slice(&self.icescales);
         p
     }
@@ -765,8 +942,9 @@ impl ModDef {
             fwtable: &self.fwtable,
             tauhft: &self.tauhft,
             tauhft2: &self.tauhft2,
-            taut: &self.taut,
-            erftable: &[],
+            // The source packages share one read-only binding. ST6 reads DSII instead of TAUT.
+            taut: if self.st6.enabled != 0 { &self.dsii } else { &self.taut },
+            erftable: &self.erftable,
         }
     }
 }

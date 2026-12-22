@@ -1026,3 +1026,84 @@ pub unsafe fn flx3(
     }
     unsafe { *out.add(point) = ww3_kernels::flx3::w3flx3(p, ewn1, &points[point]) };
 }
+
+/// One block owns a partition. All reads of a node's angular neighbors
+/// complete before any of its values change. Lane zero sums in WW3 order.
+/// # Safety
+/// The driver binds all arrays for n nodes and ns spectral bins per node.
+#[kernel]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pdlib_solve(
+    config: *const u32,
+    limits: *const f64,
+    area: *const f32,
+    wet: *const u8,
+    directions: *const u8,
+    offsets: *const i32,
+    columns: *const i32,
+    diagonal: *const i32,
+    matrix: *const f32,
+    rhs: *const f32,
+    cad: *const f32,
+    va: *mut f32,
+    done: *mut u32,
+    next: *mut f32,
+    result: *mut u32,
+) {
+    unsafe {
+        ww3_kernels::pdlib::solve_block(
+            config, limits, area, wet, directions, offsets, columns, diagonal, matrix, rhs,
+            cad, va, done, next, result, thread::index_1d() as usize,
+            thread::block_dim_x() as usize, || thread::sync_threads(),
+        );
+    }
+}
+
+/// Assemble transport for one spectral bin per thread in mesh element order.
+/// # Safety
+/// Every pointer must address the complete array described by the configuration.
+#[kernel]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pdlib_transport(
+    config: *const u32, cells: *const ww3_kernels::pdlib::Cell,
+    cg: *const f32, clats: *const f32, ecos: *const f32, esin: *const f32,
+    wet: *const u8, directions: *const u8, status: *const i16,
+    va: *const f32, matrix: *mut f32, rhs: *mut f32,
+) {
+    unsafe {
+        let s = thread::index_1d() as usize;
+        let nth = *config as usize;
+        let nk = *config.add(1) as usize;
+        let ns = nth * nk;
+        if s >= ns { return; }
+        let n = *config.add(2) as usize;
+        let dt = f32::from_bits(*config.add(4));
+        let cells = core::slice::from_raw_parts(cells, *config.add(3) as usize);
+        let cg = core::slice::from_raw_parts(cg, n * (nk + 2));
+        let clats = core::slice::from_raw_parts(clats, n);
+        let ecos = core::slice::from_raw_parts(ecos, nth);
+        let esin = core::slice::from_raw_parts(esin, nth);
+        for cell in cells {
+            let (kp, delta) = ww3_kernels::pdlib::transport_coefficients(
+                cell, s, nth, nk, cg, clats, ecos, esin,
+            );
+            for i in 0..3 {
+                let ip = cell.nodes[i];
+                let p = ip * ns + s;
+                let diag = matrix.add(cell.entries[i][i] * ns + s);
+                if *wet.add(ip) == 0 {
+                    *diag += cell.third;
+                    *rhs.add(p) = 0.;
+                    continue;
+                }
+                let ib = *directions.add(ip * nth + s % nth) as f32;
+                let dtk = kp[i] * dt * if *status.add(ip) == 2 { 0. } else { ib };
+                *rhs.add(p) += cell.third * *va.add(p) * ib;
+                *diag = *diag + cell.third + dtk - dtk * delta[i];
+                for l in [(i + 1) % 3, (i + 2) % 3] {
+                    *matrix.add(cell.entries[i][l] * ns + s) -= dtk * delta[l];
+                }
+            }
+        }
+    }
+}

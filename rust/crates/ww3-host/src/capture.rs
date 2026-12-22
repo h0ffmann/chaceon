@@ -427,6 +427,8 @@ impl SrceCapture {
             let f = r.reals(if srcb { 11 } else { 9 });
             let bedform_in = if srcb { r.reals(3) } else { vec![0.; 3] };
             let point = SrcePoint {
+                reflection: Default::default(),
+                ice_coef: [0.; 2],
                 srce_call: i[0],
                 it: i[1],
                 d_inp: f[0],
@@ -563,7 +565,7 @@ impl Sbt4Capture {
         let mut sx = [0.0f32; 10];
         sx.copy_from_slice(&sbtcx[..10]);
         let delxerf = calls.first().map_or(0., |c| c.delxerf);
-        let params = ww3_kernels::sbt4::Sbt4Params { nk, nth, sbtcx: sx, delab, delxerf };
+        let params = ww3_kernels::sbt4::Sbt4Params { ww3_gpu: 0, nk, nth, sbtcx: sx, delab, delxerf };
         Sbt4Capture { params, sig, dden, ecos, esin, fwtable, calls }
     }
 }
@@ -1015,6 +1017,7 @@ impl Sin6Capture {
             calls.push(Sin6Call { point, a, cg, wn2, out, s, d });
         }
         let params = ww3_kernels::sin6::Sin6Params {
+            ww3_gpu: 0,
             nk: h[0],
             nth: h[1],
             nspec: h[2],

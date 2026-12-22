@@ -150,7 +150,50 @@ pub fn run(dir: &str) {
 }
 
 pub fn run_for_grid(dir: &str, fork: bool) {
-    let (m, reached) = build_for_grid(dir, fork);
+    write_grid(dir, fork, Switches::default());
+}
+
+#[derive(Default)]
+struct Switches {
+    pdlib: bool,
+    bt4: bool,
+    tr1: bool,
+    gfs: bool,
+    st6: bool,
+    ic1: bool,
+    ic4: bool,
+    ref1: bool,
+}
+
+pub fn run_switch(dir: &str, switches: &str) {
+    let keys: Vec<_> = switches.split_whitespace().collect();
+    let has = |k| keys.contains(&k);
+    if has("PDLIB") {
+        for key in ["METIS", "DIST", "MPI", "PR3", "UQ", "FLX0", "LN0", "ST0", "NL0", "BT0", "DB1", "TR1", "BS0", "IC0", "IS0", "REF0", "SEC1"] {
+            if !has(key) { refuse(&format!("PDLIB switch file without {key}")); }
+        }
+        return write_grid(dir, true, Switches { pdlib: true, tr1: true, ..Switches::default() });
+    }
+    for key in ["PR3", "UQ", "STAB0", "NL1", "DB1", "BS0"] {
+        if !has(key) { refuse(&format!("switch file without {key}")); }
+    }
+    for choices in [&["ST4", "ST6"][..], &["FLX0", "FLX4"], &["LN1", "SEED"], &["BT1", "BT4"], &["TR0", "TR1"], &["IC0", "IC1", "IC4"], &["IS0", "IS1"], &["REF0", "REF1"]] {
+        if choices.iter().filter(|k| has(**k)).count() != 1 {
+            refuse(&format!("expected one of {choices:?}"));
+        }
+    }
+    if has("ST6") != has("FLX4") || (has("ST6") && !(has("LN1") && has("BT1") && has("TR0") && has("IC0") && has("REF0"))) {
+        refuse("ST6 requires the lab FLX4 configuration");
+    }
+    if has("SEED") != has("FLD2") { refuse("SEED and FLD2 must be paired"); }
+    if has("IC1") != has("IS1") { refuse("IC1 and IS1 must be paired"); }
+    write_grid(dir, true, Switches {
+        pdlib: false, st6: has("ST6"), gfs: has("SEED"), bt4: has("BT4"), tr1: has("TR1"), ic1: has("IC1"), ic4: has("IC4"), ref1: has("REF1"),
+    });
+}
+
+fn write_grid(dir: &str, fork: bool, switches: Switches) {
+    let (m, reached) = build_for_grid(dir, fork, switches);
     let path = format!("{dir}/mod_def.ww3");
     iogr::write(&m, &path);
     let sea = m.nsea;
@@ -170,10 +213,11 @@ pub fn run_for_grid(dir: &str, fork: bool) {
 /// `ww3_grid.nml` and what it names, as `W3GRID` turns them into the model definition.
 /// The second value lists the branches this run took, for the port report.
 pub fn build(dir: &str) -> (ModDef, Vec<String>) {
-    build_for_grid(dir, false)
+    build_for_grid(dir, false, Switches::default())
 }
 
-fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
+fn build_for_grid(dir: &str, fork: bool, switches: Switches) -> (ModDef, Vec<String>) {
+    let bt4 = switches.bt4;
     let mut reached: Vec<String> = Vec::new();
     let nml_path = format!("{dir}/ww3_grid.nml");
     if !std::path::Path::new(&nml_path).exists() {
@@ -233,16 +277,17 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     let obst = group("OBST_NML", file(70), "OBST%");
 
     let gstrg = gr.s("TYPE");
+    if switches.pdlib != (gstrg.trim() == "UNST") { refuse("PDLIB requires GRID%TYPE=UNST and vice versa"); }
     match gstrg.trim() {
         "RECT" | "CURV" => {}
-        "UNST" => refuse("an unstructured grid (GRID%TYPE = 'UNST')"),
+        "UNST" => {}
         "SMCG" => refuse("an SMC grid (GRID%TYPE = 'SMCG')"),
         other => {
             eprintln!(" *** WAVEWATCH III ERROR IN W3GRID : ILLEGAL GRID TYPE {other:?}");
             std::process::exit(25);
         }
     }
-    let gtype = if gstrg.trim() == "RECT" { 1 } else { 2 };
+    let gtype = if switches.pdlib { 3 } else if gstrg.trim() == "RECT" { 1 } else { 2 };
 
     let mut m = ModDef::default();
     m.idstr = "WAVEWATCH III MODEL DEFINITION FILE".into();
@@ -252,7 +297,7 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         "Cavaleri and M.-R. (1982)",
         "Ardhuin et al. (2009+)",
         "Discrete Interaction Approx.",
-        "JONSWAP",
+        if bt4 { "SHOWEX" } else { "JONSWAP" },
         "Battjes and Janssen (1978)",
         "Not defined",
         "Not defined",
@@ -345,6 +390,32 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     };
     let r = |k: &'static str, x: Real| (k, Val::R(x));
 
+    if switches.tr1 { m.fnames[5] = "------------------------------".into(); }
+    // WW3@c0eacbc4 w3gridmd.F90:2834-2840,2877-2893,2941-2947.
+    if switches.ic1 {
+        m.fnames[10] = "Ice sink term (uniform k_i)".into();
+        let mut v = Vars::new(vec![r("ISC1", 1.), r("ISC2", 0.)]);
+        readnl("SIS1", &mut v);
+        m.is1 = Some([v.r("ISC1"), v.r("ISC2")]);
+    }
+    if switches.ic4 {
+        m.fnames[10] = "Ice sink term (empirical)".into();
+        let mut v = Vars::new(vec![("IC4METHOD", Val::I(1)), r("IC4FMIN", 0.), r("IC4KIBK", 0.)]);
+        readnl("SIC4", &mut v);
+        if v.i("IC4METHOD") != 1 { refuse("IC4 methods other than 1"); }
+        m.ic4 = Some([v.r("IC4FMIN"), v.r("IC4KIBK")]);
+    }
+    if switches.ref1 {
+        let mut v = Vars::new(vec![r("REFMAP", 0.), r("REFMAPD", 0.), r("REFCOAST", 0.), r("REFSUBGRID", 0.), r("REFUNSTSOURCE", 0.),
+            r("REFICEBERG", 0.), r("REFFREQ", 0.), r("REFSLOPE", 0.22),
+            r("REFCOSP_STRAIGHT", 4.), r("REFRMAX", 1.), r("REFFREQPOW", 2.)]);
+        readnl("REF1", &mut v);
+        let pars = [v.r("REFCOAST"), v.r("REFSUBGRID"), v.r("REFUNSTSOURCE"), v.r("REFICEBERG"),
+            0., v.r("REFFREQ"), v.r("REFSLOPE"), v.r("REFCOSP_STRAIGHT"), v.r("REFRMAX"), v.r("REFFREQPOW")];
+        if v.r("REFMAP") != 0. || v.r("REFMAPD") != 0. { refuse("external reflection maps"); }
+        m.ref1 = Some(pars);
+    }
+
     // SLN1
     let mut v = Vars::new(vec![r("CLIN", 80.), r("RFPM", 1.), r("RFHF", 0.5)]);
     readnl("SLN1", &mut v);
@@ -389,6 +460,15 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     }
     m.zzwnd = v.r("ZWND");
     m.aalpha = v.r("ALPHA0");
+    if switches.gfs {
+        m.fnames[0] = "------------------------------".into();
+        let mut tail = Vars::new(vec![("TAILTYPE", Val::I(0)), r("TAILLEV", 0.006),
+            r("TAILT1", 1.25), r("TAILT2", 3.), r("FALPHA", m.aalpha)]);
+        readnl("FLD2", &mut tail);
+        if !(0..=1).contains(&tail.i("TAILTYPE")) { refuse("FLD2 tail type"); }
+        m.fld2 = Some((tail.i("TAILTYPE"), [tail.r("TAILLEV").clamp(0.0005, 0.04),
+            tail.r("TAILT1"), tail.r("TAILT2"), tail.r("FALPHA")]));
+    }
     m.bbeta = v.r("BETAMAX");
     m.ssinbr = v.r("SINBR");
     m.ssinthp = v.r("SINTHP");
@@ -399,10 +479,10 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.sswellf = vec![v.r("SWELLF"), v.r("SWELLF2"), v.r("SWELLF3"), v.r("SWELLF4"), v.r("SWELLF5"), v.r("SWELLF6"), v.r("SWELLF7")];
     m.sswellfpar = v.i("SWELLFPAR");
 
-    // SNL1: FLST4 is true in this build, so NLPROP starts at 2.50E7.
+    // SNL1: w3gridmd.F90:1888-1890 sets NLPROP by source package.
     let mut v = Vars::new(vec![
         r("LAMBDA", 0.25),
-        r("NLPROP", 2.50E7),
+        r("NLPROP", if switches.st6 { 3.00E7 } else { 2.50E7 }),
         r("KDCONV", 0.75),
         r("KDMIN", 0.50),
         r("SNLCS1", 5.5),
@@ -528,10 +608,22 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.ssdshck = v.r("SDSHCK");
     let (wnmeanp, wnmeanptail) = (v.r("WNMEANP"), v.r("WNMEANPTAIL"));
 
-    // SBT1, SDB1
-    let mut v = Vars::new(vec![r("GAMMA", -0.067)]);
-    readnl("SBT1", &mut v);
-    m.sbtc1 = 2. * v.r("GAMMA") / GRAV;
+    // WW3@c0eacbc4 w3gridmd.F90:2357-2377,5697-5709.
+    let mut grain = 0.;
+    if bt4 {
+        let mut v = Vars::new(vec![("SEDMAPD50", Val::L(false)), r("SED_D50_UNIFORM", 2e-4),
+            r("RIPFAC1", 0.4), r("RIPFAC2", -2.5), r("RIPFAC3", 1.2), r("RIPFAC4", 0.05),
+            r("SIGDEPTH", 0.05), r("BOTROUGHMIN", 0.01), r("BOTROUGHFAC", 1.)]);
+        readnl("SBT4", &mut v);
+        if v.l("SEDMAPD50") { refuse("mapped sediment grain size"); }
+        grain = v.r("SED_D50_UNIFORM").max(1e-5);
+        m.sbtcx = [v.r("RIPFAC1"), v.r("RIPFAC2"), v.r("RIPFAC3"), v.r("RIPFAC4"),
+            v.r("SIGDEPTH"), v.r("BOTROUGHMIN"), v.r("BOTROUGHFAC"), 0., 0., 0.];
+    } else {
+        let mut v = Vars::new(vec![r("GAMMA", -0.067)]);
+        readnl("SBT1", &mut v);
+        m.sbtc1 = 2. * v.r("GAMMA") / GRAV;
+    }
     let mut v = Vars::new(vec![r("BJALFA", 1.), r("BJGAM", 0.73), ("BJFLAG", Val::L(true))]);
     readnl("SDB1", &mut v);
     m.sdbc1 = fmax(0., v.r("BJALFA"));
@@ -571,6 +663,7 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         ("JGS_SOURCE_NONLINEAR", Val::L(false)),
     ]);
     readnl("UNST", &mut v);
+    let solver = &v;
     let ugobcfile_len = v.s("UGOBCFILE").trim_end().len();
 
     // PRO3
@@ -766,6 +859,37 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.sstxftftail = 1. / (fachf - 1. - wnmeanptail * 2.) * powf(sign, 2. + wnmeanptail * 2.) * dth;
     m.sstxftwn = 1. / (fachf - 1. - wnmeanp * 2.) * (sign * sign) * powf(sign / crate::gridpre::sqrt_real(GRAV), wnmeanp * 2.) * dth;
     m.fxfm = 2.5 * TPI;
+    if switches.st6 {
+        m.fnames[1] = "BYDB input and dissipation".into();
+        m.fnames[9] = "Hwang (2011) with cap on Cd".into();
+        let mut flx = Vars::new(vec![r("CDFAC", 1.)]);
+        readnl("FLX4", &mut flx);
+        let mut sin = Vars::new(vec![r("SINA0", 0.09), r("SINWS", 32.), r("SINFC", 6.),
+            r("CHKMIN", 0.0095), r("CHKINF", 1e-4), r("CHKCAP", 0.), r("CHKSIG", 5.)]);
+        readnl("SIN6", &mut sin);
+        let mut sds = Vars::new(vec![("SDSET", Val::L(true)), r("SDSA1", 4.75e-6), r("SDSA2", 7e-5),
+            ("SDSP1", Val::I(4)), ("SDSP2", Val::I(4))]);
+        readnl("SDS6", &mut sds);
+        let mut swl = Vars::new(vec![r("SWLB1", 0.0041), ("CSTB1", Val::L(false))]);
+        readnl("SWL6", &mut swl);
+        let q = &mut m.st6;
+        q.enabled = 1;
+        q.drag = flx.r("CDFAC");
+        q.input.sin6a0 = sin.r("SINA0");
+        q.input.sin6ws = sin.r("SINWS");
+        q.fc = sin.r("SINFC");
+        q.chk = [sin.r("CHKMIN"), sin.r("CHKINF"), sin.r("CHKCAP"), sin.r("CHKSIG")];
+        q.cap = (q.chk[2] >= 0.1) as u32;
+        q.diss.sds6et = sds.l("SDSET") as i32;
+        q.diss.sds6a1 = sds.r("SDSA1");
+        q.diss.sds6a2 = sds.r("SDSA2");
+        q.diss.sds6p1 = sds.i("SDSP1");
+        q.diss.sds6p2 = sds.i("SDSP2");
+        q.swell.swl6b1 = swl.r("SWLB1");
+        q.swell.swl6cstb1 = swl.l("CSTB1") as i32;
+        q.swell_on = (q.swell.swl6b1 > 0.) as u32;
+        m.fxfm = q.fc * TPI;
+    }
     m.fxpm = 4.0 * GRAV / 28.;
     m.xfc = 3.0;
     m.facti1 = 1. / logf(xfr);
@@ -807,6 +931,106 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         if m.flagll { "SPHE" } else { "CART" },
         cstrg.trim()
     ));
+    m.mapwn = (0..nfull).map(|isp| 1 + (isp / nthu) as i32).collect();
+    m.mapth = (0..nfull).map(|isp| 1 + (isp % nthu) as i32).collect();
+
+    // The spectral grid goes into the model definition.
+    m.dth = dth;
+    m.th = th;
+    m.esin = esin;
+    m.ecos = ecos;
+    m.es2 = es2;
+    m.esc = esc;
+    m.ec2 = ec2;
+    m.xfr = xfr;
+    m.fr1 = fr1;
+    m.sig = sig;
+    m.sig2 = sig2;
+    m.dsip = dsip;
+    m.dsii = dsii;
+    m.dden = dden;
+    m.dden2 = dden2;
+
+    // TABU_FW, and W3IOGR's INSIN4(.TRUE.) before the write.
+    let (delab, fwtable) = tabu_fw();
+    m.delab = delab;
+    m.fwtable = fwtable;
+    let n_of = |name: &str, key: &str| -> usize {
+        let mut v = Vars::new(vec![("N_POINT", Val::I(0)), ("N_BODY", Val::I(0)), ("N_LINE", Val::I(0))]);
+        if let Some(g) = groups.iter().find(|g| g.name == name) {
+            for (k, val) in &g.items {
+                let sub = k.rsplit('%').next().unwrap();
+                v.apply(&Group { name: g.name.clone(), items: vec![(sub.to_string(), val.clone())] }, "");
+            }
+        }
+        v.i(key) as usize
+    };
+    // INBND_POINT(i) = x y connect, EXCL_POINT(i) = x y connect, EXCL_BODY(i) = x y.
+    let triples = |prefix: &str, n: usize| -> Vec<(i32, i32, bool)> {
+        let mut out = vec![(0, 0, false); n];
+        for g in groups.iter().filter(|g| g.name.starts_with(&format!("{}_", prefix.split('(').next().unwrap()))) {
+            for (k, val) in &g.items {
+                if let Some(rest) = k.strip_prefix(prefix) {
+                    let i: usize = rest.trim_start_matches('(').split(')').next().unwrap().parse().unwrap();
+                    let toks: Vec<&str> = val.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).collect();
+                    out[i - 1] = (
+                        gridio::int(toks[0]),
+                        gridio::int(toks[1]),
+                        toks.get(2).is_some_and(|t| gridio::logical(t)),
+                    );
+                }
+            }
+        }
+        out
+    };
+    if switches.pdlib {
+        if !m.flagll || m.iclose != ICLOSE_NONE || solver.l("UGOBCAUTO") || !solver.l("IMPTOTAL") {
+            refuse("only regional spherical PDLIB IMPTOTAL grids with explicit boundaries");
+        }
+        let unst = group("UNST_NML", file(50), "UNST%");
+        let path = format!("{dir}/{}", unst.s("FILENAME").trim());
+        let mut mesh = crate::mesh::Mesh::read(&path, unst.r("SF"), &mut m.zb);
+        let n = mesh.xy.len();
+        m.fnames[..4].fill("Not defined".into());
+        m.nx = n as i32;
+        m.ny = 1;
+        m.nsea = m.nx;
+        m.dmin = fmax(1e-3, gr.r("DMIN"));
+        m.nth = nth;
+        m.nk = nk;
+        m.ffacberg = facberg;
+        m.xgrd = mesh.xy.iter().map(|xy| xy[0] as f32).collect();
+        m.ygrd = mesh.xy.iter().map(|xy| xy[1] as f32).collect();
+        m.x0 = m.xgrd.iter().copied().fold(f32::INFINITY, f32::min);
+        m.y0 = m.ygrd.iter().copied().fold(f32::INFINITY, f32::min);
+        m.sx = mesh.lengths.iter().flatten().copied().fold(f64::INFINITY, f64::min) as f32;
+        m.sy = m.sx;
+        m.maptmp = vec![1; n];
+        let mut prev = 0;
+        for (ix, iy, join) in triples("INBND_POINT", n_of("INBND_COUNT_NML", "N_POINT")) {
+            assert!(iy == 1 && ix >= 1 && ix <= m.nx);
+            let first = if join { prev } else { ix };
+            m.maptmp[(first.min(ix)-1) as usize..first.max(ix) as usize].fill(2);
+            prev = ix;
+        }
+        m.nbi = m.maptmp.iter().filter(|s| **s == 2).count() as i32;
+        m.flbpi = m.nbi > 0;
+        m.mapfs = (1..=m.nx).collect();
+        m.mapsf = [m.mapfs.clone(), vec![1;n], m.mapfs.clone()].concat();
+        m.clat0 = [1.; 3];
+        for &y in &m.ygrd {
+            let c = (y * DERA).cos();
+            m.clats.push(c);
+            m.clatis.push(1. / c);
+            m.cthg0s.push(-(DERA * y).tan() / RADIUS);
+        }
+        m.nbo = vec![0];
+        m.nbo2 = vec![0];
+        mesh.boundaries(&m.maptmp, &m.ecos[..nthu], &m.esin[..nthu]);
+        mesh.solver = solver_record(solver, &mesh);
+        m.mesh = Some(mesh);
+        return (m, reached);
+    }
     let (nx, ny);
     let rect = group(
         "RECT_NML",
@@ -964,34 +1188,6 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     }
     let _ = &mut mask_name;
     let nstat: i32 = -1;
-    let n_of = |name: &str, key: &str| -> usize {
-        let mut v = Vars::new(vec![("N_POINT", Val::I(0)), ("N_BODY", Val::I(0)), ("N_LINE", Val::I(0))]);
-        if let Some(g) = groups.iter().find(|g| g.name == name) {
-            for (k, val) in &g.items {
-                let sub = k.rsplit('%').next().unwrap();
-                v.apply(&Group { name: g.name.clone(), items: vec![(sub.to_string(), val.clone())] }, "");
-            }
-        }
-        v.i(key) as usize
-    };
-    // INBND_POINT(i) = x y connect, EXCL_POINT(i) = x y connect, EXCL_BODY(i) = x y.
-    let triples = |prefix: &str, n: usize| -> Vec<(i32, i32, bool)> {
-        let mut out = vec![(0, 0, false); n];
-        for g in groups.iter().filter(|g| g.name.starts_with(&format!("{}_", prefix.split('(').next().unwrap()))) {
-            for (k, val) in &g.items {
-                if let Some(rest) = k.strip_prefix(prefix) {
-                    let i: usize = rest.trim_start_matches('(').split(')').next().unwrap().parse().unwrap();
-                    let toks: Vec<&str> = val.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).collect();
-                    out[i - 1] = (
-                        gridio::int(toks[0]),
-                        gridio::int(toks[1]),
-                        toks.get(2).is_some_and(|t| gridio::logical(t)),
-                    );
-                }
-            }
-        }
-        out
-    };
     if from.trim() == "PART" {
         let inb = triples("INBND_POINT", n_of("INBND_COUNT_NML", "N_POINT"));
         let excl_n = n_of("EXCL_COUNT_NML", "N_POINT");
@@ -1165,6 +1361,17 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.nbi = tmpsta.iter().filter(|s| **s == 2).count() as i32;
     m.flbpi = m.nbi > 0;
     m.nsea = nsea as i32;
+    if bt4 {
+        use ww3_kernels::constants::{NU_WATER, SED_SG};
+        let dstar = (GRAV * (SED_SG - 1.) / (NU_WATER * NU_WATER)).powf(0.333333) * grain;
+        let psic = 0.3 / (1. + 1.2 * dstar) + 0.055 * (1. - ww3_libm::expf(-0.02 * dstar));
+        m.sed_d50 = vec![grain; nsea + 1];
+        m.sed_psic = vec![psic; nsea + 1];
+        if nsea == nx * ny {
+            m.sed_d50[0] = 0.;
+            m.sed_psic[0] = 0.;
+        }
+    }
     m.nth = nth;
     m.nk = nk;
     let ffacberg = facberg;
@@ -1228,8 +1435,8 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
         }
     }
     m.maptmp = (0..nx * ny).map(|t| mapsta[t] + 8 * mapst2[t]).collect();
-    m.mapwn = (0..nfull).map(|isp| 1 + (isp / nthu) as i32).collect();
-    m.mapth = (0..nfull).map(|isp| 1 + (isp % nthu) as i32).collect();
+    if let Some(pars) = m.ref1 { reflection_grid(&mut m, &mapsta, pars); }
+
 
     // Output boundary points: the OUTBND lines, each point in a cell found by W3GRMP.
     let n_line = n_of("OUTBND_COUNT_NML", "N_LINE");
@@ -1356,27 +1563,10 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
     m.flbpo = nbotot_final > 0;
     reached.push(format!("output boundary: {} lines, {} files, {} points", n_line, m.nfbpo, nbotot_final));
 
-    // The spectral grid goes into the model definition.
-    m.dth = dth;
-    m.th = th;
-    m.esin = esin;
-    m.ecos = ecos;
-    m.es2 = es2;
-    m.esc = esc;
-    m.ec2 = ec2;
-    m.xfr = xfr;
-    m.fr1 = fr1;
-    m.sig = sig;
-    m.sig2 = sig2;
-    m.dsip = dsip;
-    m.dsii = dsii;
-    m.dden = dden;
-    m.dden2 = dden2;
-
-    // TABU_FW, and W3IOGR's INSIN4(.TRUE.) before the write.
-    let (delab, fwtable) = tabu_fw();
-    m.delab = delab;
-    m.fwtable = fwtable;
+    if switches.st6 {
+        reached.push("FLX4 ST6".into());
+        return (m, reached);
+    }
     let sigmax = m.sig[nku];
     let (deltauw, delu, taut) = tabu_stress(m.zzwnd, m.aalpha, m.zz0max);
     let (delust, delalp, tauhft) = tabu_tauhf(sigmax, m.aalpha, m.bbeta, m.zzalp, m.zz0max);
@@ -1439,4 +1629,83 @@ fn build_for_grid(dir: &str, fork: bool) -> (ModDef, Vec<String>) {
 /// `SQRT(GRAV)`, which gfortran folds: the correctly rounded root of the `REAL` constant.
 pub fn sqrt_real(x: Real) -> Real {
     x.sqrt()
+}
+
+// WW3@c0eacbc4 w3gdatmd.F90:3394-3540, the eight neighbours start due east.
+fn reflection_grid(m: &mut ModDef, sta: &[i32], p: [f32; 10]) {
+    let (nx, ny, nth) = (m.nx as usize, m.ny as usize, m.nth);
+    m.reflc = vec![[0., 0., p[6], 0.]; m.nsea as usize+1];
+    m.refld = vec![[0; 6]; m.nsea as usize+1];
+    for j in 1..4 { m.rref[j] = (p[j] > 0.) as i32; }
+    if p[0] > 0. && m.gtype != 1 { refuse("curvilinear shoreline orientation"); }
+    for y in 1..ny-1 {
+        for x in 1..nx-1 {
+            let i = x*ny+y;
+            m.rref[0] = (p[0] > 0. && !(m.flagll && m.ygrd[i] > 85.)) as i32;
+            if sta[i] <= 0 { continue; }
+            let sea = m.mapfs[i] as usize;
+            let c = &mut m.reflc[sea];
+            if p[1] > 0. && m.trflag != 0 { c[1] = (1.-m.trnx[i]).max(1.-m.trny[i]); }
+            if p[3] > 0. { c[3] = 1.; }
+            if m.rref[0] == 0 { continue; }
+            let n = [i+ny,i+ny+1,i+1,i-ny+1,i-ny,i-ny-1,i-1,i+ny-1].map(|j| m.maptmp[j]);
+            if !n.contains(&0) { continue; }
+            let d = &mut m.refld[sea];
+            d[2] = ((n[0]>=1) != (n[4]>=1)) as i32;
+            d[3] = ((n[2]>=1 || n[6]>=1) && !(n[2]==1 && n[6]>=1)) as i32;
+            let dx = m.sx * m.clats[sea-1];
+            let angles = [0., m.sy.atan2(dx), PI*0.5, m.sy.atan2(-dx)];
+            let (mut sin, mut cos, mut count) = (0.,0.,0);
+            for k in 0..8 {
+                if n[k]==0 && n[(k+7)%8]==0 && n[(k+1)%8]==0 && n[(k+4)%8]!=0 {
+                    let angle = angles[k%4] + if k>=4 { PI } else { 0. };
+                    cos += angle.cos();
+                    sin += angle.sin();
+                    count += 1;
+                }
+            }
+            if count>0 {
+                c[0] = p[0];
+                d[1] = if count>1 {1} else {2};
+                d[0] = 1+(nth+(sin.atan2(cos)/TPI*nth as f32).round() as i32)%nth;
+            } else {
+                for k in 0..8 {
+                    if n[k]==0 && n[(k+1)%8]==0 && n[(k+4)%8]!=0 {
+                        c[0]=p[0];
+                        d[0]=1+((2*k as i32+1)*nth/16)%nth;
+                        d[1]=1;
+                    }
+                }
+                if c[0]<=0. {
+                    for k in (0..8).step_by(2) {
+                        if n[k]==0 && n[(k+4)%8]!=0 {
+                            c[0]=p[0];
+                            d[0]=1+k as i32*nth/8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// WW3@c0eacbc4 w3iogrmd.F90:797-820, PDLIB without TRNK.
+fn solver_record(v: &Vars, mesh: &crate::mesh::Mesh) -> Vec<u8> {
+    let mut out = Vec::new();
+    for key in ["EXPFSN","EXPFSPSI","EXPFSFCT","IMPFSN","IMPTOTAL","EXPTOTAL","UGBCCFL",
+                "IMPREFRACTION","IMPFREQSHIFT","IMPSOURCE","SETUP_APPLY_WLV"] {
+        out.extend((v.l(key) as i32).to_be_bytes());
+    }
+    for key in ["SOLVERTHR_SETUP","CRIT_DEP_SETUP"] { out.extend(v.d(key).to_be_bytes()); }
+    let nt = mesh.triangles.len() as i32;
+    for i in [nt, 3*nt, mesh.max_conn, 0] { out.extend(i.to_be_bytes()); }
+    for key in ["JGS_TERMINATE_MAXITER","JGS_TERMINATE_DIFFERENCE","JGS_TERMINATE_NORM",
+                "JGS_LIMITER","JGS_BLOCK_GAUSS_SEIDEL","JGS_USE_JACOBI"] {
+        out.extend((v.l(key) as i32).to_be_bytes());
+    }
+    out.extend(v.i("JGS_MAXITER").to_be_bytes());
+    for key in ["JGS_PMIN","JGS_DIFF_THR","JGS_NORM_THR"] { out.extend(v.d(key).to_be_bytes()); }
+    out.extend(v.i("JGS_NLEVEL").to_be_bytes());
+    out.extend((v.l("JGS_SOURCE_NONLINEAR") as i32).to_be_bytes());
+    out
 }

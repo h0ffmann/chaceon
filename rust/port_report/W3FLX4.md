@@ -114,3 +114,5 @@ code line, and the rows above are the redone ones.
 ## Timing
 
 None. No timing without a device run (`AGENTS.md`).
+
+See [the ST6 model runs](W3SIN6.md#fork-model-runs) for the fork comparison.

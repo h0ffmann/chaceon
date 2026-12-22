@@ -12,6 +12,7 @@ pub mod constants;
 pub mod flx1;
 pub mod flx2;
 pub mod pro3;
+pub mod pdlib;
 pub mod sbt4;
 pub mod real;
 pub mod sds3;
@@ -39,3 +40,7 @@ pub mod mvec;
 #[cfg(ww3_mvec)]
 mod mvec_tables;
 pub mod fork_math;
+pub mod str1;
+pub mod fld2;
+pub mod st6;
+pub mod ref1;

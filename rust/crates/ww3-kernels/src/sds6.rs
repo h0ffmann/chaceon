@@ -145,7 +145,7 @@ pub fn w3sds6(
 
 /// libgcc's `__powisf2`, for a run-time integer exponent.
 #[inline]
-fn powi(mut x: Real, n: i32) -> Real {
+pub(crate) fn powi(mut x: Real, n: i32) -> Real {
     let mut m = n.unsigned_abs();
     let mut y = if m & 1 != 0 { x } else { 1. };
     loop {

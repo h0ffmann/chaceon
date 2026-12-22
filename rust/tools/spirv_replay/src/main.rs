@@ -498,7 +498,10 @@ fn srce_run(code: &[u8], path: &str) -> bool {
         c.calls.iter().flat_map(|k| f(k).iter().copied()).collect()
     };
     let (spec, wn1, cg1) = (concat(|x| &x.spec), concat(|x| &x.wn1), concat(|x| &x.cg1));
-    let (rs, ro, rw) = (concat(|x| &x.spec_out), concat(|x| &x.out), concat(|x| &x.whitecap));
+    let (rs, rw) = (concat(|x| &x.spec_out), concat(|x| &x.whitecap));
+    // The captured ST4 builds have no FLD2. Check all original outputs and the inactive FPI.
+    assert_eq!(p.fld2.enabled, 0);
+    let ro: Vec<_> = c.calls.iter().flat_map(|x| x.out.iter().copied().chain([0.0])).collect();
     let pts: Vec<_> = c.calls.iter().map(|x| x.point).collect();
     let (l_snl, l_sds, l_ids) = work_lens(&p);
     let one = [0u8; 4];

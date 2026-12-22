@@ -122,3 +122,5 @@ Input faults (`SPR6_FAULT`): one input one ULP up, same captures. Counts are res
 ## Timing
 
 None. No timing without a device run (`AGENTS.md`).
+
+See [the ST6 model runs](W3SIN6.md#fork-model-runs) for the fork comparison.

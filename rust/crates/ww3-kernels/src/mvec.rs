@@ -72,3 +72,19 @@ pub fn pow(x: f32, y: f32, lane: i32, n: i32, fork: u32) -> f32 {
         .to_bits()
         .wrapping_add((tb >> 11) << 52)) as f32
 }
+
+/// One lane of glibc 2.44 _ZGVbN4v_tanhf, SSE4 path. The top mantissa
+/// bits and exponent select one cubic in the absolute input.
+pub fn tanh(x: f32, lane: i32, n: i32, fork: u32) -> f32 {
+    #[cfg(ww3_mvec)]
+    if fork != 0 && lane <= n / 4 * 4 && x.is_finite() {
+        let index = ((x.to_bits() & 0x7ff80000).max(0x3cf80000) - 0x3cf80000).min(0x04280000);
+        let i = (index >> 17) as usize;
+        let c = |j: usize| f64::from_bits(TANH[i + j]);
+        let a = x.abs() as f64;
+        let value = ((c(3) * a + c(2)) * a + c(1)) * a + c(0);
+        return (value as f32).copysign(x);
+    }
+    let _ = (lane, n);
+    crate::fork_math::tanh(x, fork)
+}

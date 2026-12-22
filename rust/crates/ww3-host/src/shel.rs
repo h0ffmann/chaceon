@@ -31,6 +31,7 @@ use ww3_kernels::srce::{SRCE_DIRECT, SrceOut, SrceParams, SrcePoint, SrceTables,
 use ww3_libm::{atanf, sincosf, sqrtf};
 
 pub mod par;
+pub mod implicit;
 
 const UNDEF: Real = -999.9;
 const U10MIN: Real = 1.;
@@ -56,6 +57,7 @@ pub struct Run {
     pub level: Option<Scalar>,
     /// `INPUT%FORCING%ICE_CONC`.
     pub ice: Option<Scalar>,
+    pub ice_params: [Option<Scalar>; 2],
     /// `XPT`, `YPT`, `PNAMES`.
     pub points: Vec<(Real, Real, String)>,
     /// `FLOGRD(5,7)` and `FLOGRD(5,8)`.
@@ -413,6 +415,8 @@ fn w3uice(
         let icei = f.fan[fc];
         s.ice[isea] = icei;
         berg[isea] = f.fbn[fc];
+        // Only IC0 masks cells at FICEN (w3updtmd.F90:1900-1980).
+        if m.is1.is_some() || m.ic4.is_some() { continue; }
         if icei >= m.ficen && mapice[c] == 0 {
             mapsta[c] = -mapsta[c].abs();
             mapice[c] = 1;
@@ -1002,6 +1006,16 @@ fn gather_out(
 }
 
 fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Device>, comm: &Par) {
+    if m.gtype == 3 {
+        assert!(device.is_none(), "unsupported PDLIB device");
+        if comm.size() > 1 {
+            #[cfg(feature = "pdlib-mpi")]
+            return implicit::run_distributed(m, r, dir, comm, &mut ());
+            #[cfg(not(feature = "pdlib-mpi"))]
+            panic!("build with pdlib-mpi for distributed PDLIB");
+        }
+        return implicit::run(m, r, dir, &mut ());
+    }
     assert!(!m.fldry, "FLDRY is not implemented");
     let mut nbc = NestIn::new(dir, m.flbpi);
     // W3IOBC clears FLBPI when there is no nest file, so such a run is a device's too.
@@ -1014,6 +1028,12 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     let mut p = m.srce(t.params, r.flogrd);
     // INFLAGS2(4): ice concentration is in this run, so W3SRCE scales the source terms by it.
     p.inflags2_4 = r.ice.is_some() as u32;
+    p.refpars = m.ref1.unwrap_or_default();
+    p.ice_model = if m.is1.is_some() { 1 } else if m.ic4.is_some() { 4 } else { 0 };
+    p.ic4_bounds = m.ic4.unwrap_or_default();
+    if p.ice_model == 1 && r.ice.is_some() {
+        assert!(r.ice_params[0].is_some(), "IC1 requires ICE_PARAM1");
+    }
     let tables = m.tables(&t);
     // W3ULEV changes WN, CG and VA, and W3UICE changes VA, between the kernels: a device would need them written back.
     assert!(device.is_none() || (r.level.is_none() && r.ice.is_none()), "water levels and ice are not implemented on a device");
@@ -1093,6 +1113,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     asv[1..].fill(UNDEF);
     let (mut cx, mut cy) = (z(), z());
     let mut berg = z();
+    let mut iceh = vec![m.iicehinit; nsea + 1];
     let (mut dcxdx, mut dcxdy, mut dcydx, mut dcydy) = (vec![0.; nxy], vec![0.; nxy], vec![0.; nxy], vec![0.; nxy]);
     let mut pwind: Option<Polar> = None;
     let mut pcur: Option<Polar> = None;
@@ -1185,24 +1206,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     let mut track = Track::new(dir, r.track_formatted, root);
     let mut grd = (flout[0] && root).then(|| Grd::new(&format!("{dir}/out_grd.ww3"), m, flags.clone()));
     let mut pnt = (flout[1] && !pts.is_empty() && root).then(|| {
-        let mut f = Out::new(&format!("{dir}/out_pnt.ww3"));
-        let mut h = Vec::new();
-        text(&mut h, "WAVEWATCH III POINT OUTPUT FILE", 31);
-        text(&mut h, "2021-04-06", 10);
-        for v in [m.nk, m.nth, pts.len() as i32] {
-            h.extend_from_slice(&v.to_be_bytes());
-        }
-        f.record(&h);
-        let mut h = Vec::new();
-        for q in &pts {
-            be_f(&mut h, q.x);
-            be_f(&mut h, q.y);
-        }
-        for q in &pts {
-            text(&mut h, &q.name, 40);
-        }
-        f.record(&h);
-        f
+        point_file(dir, m, &pts)
     });
 
     let mut time0 = r.time0;
@@ -1252,7 +1256,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 ttime = f.tfn;
             }
         }
-        for f in [r.level.as_mut(), r.ice.as_mut()].into_iter().flatten().filter(|f| !f.off) {
+        for f in [r.level.as_mut(), r.ice.as_mut()].into_iter().chain(r.ice_params.iter_mut().map(Option::as_mut)).flatten().filter(|f| !f.off) {
             let dttst = if f.tfn[0] == -1 { 0. } else { dsec21(time0, f.tfn) };
             if dttst <= 0. {
                 f.next(time0, timen);
@@ -1278,6 +1282,9 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
             dtl0 = if s.tlev[0] >= 0 { dsec21(s.tlev, f.tfn) } else { 1. };
             assert!(dtl0 >= 0., "water level input time before the last one applied");
         }
+        let mut dti10 = r.ice_params[0].as_ref().filter(|f| !f.off).map_or(0., |f| {
+            if s.tic1[0] >= 0 { dsec21(s.tic1, f.tfn) } else { 1. }
+        });
         let mut dti0: Real = 0.;
         if let Some(f) = r.ice.as_ref().filter(|f| !f.off) {
             dti0 = if s.tice[0] >= 0 { dsec21(s.tice, f.tfn) } else { 1. };
@@ -1369,6 +1376,18 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                     if s.tice[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dti0 {
                         w3uice(m, f, &mut s, &mut berg, &mut mapsta, &mut mapst2, &mut src, nspec);
                         dti0 = 0.;
+                        flmap = true;
+                    }
+                }
+                // W3WAVE:1366-1386, W3UIC1:1638-1648.
+                if let Some(f) = r.ice_params[0].as_ref().filter(|_| dti10 != 0.) {
+                    assert!(dti10 >= 0., "ice thickness input precedes previous update");
+                    if s.tic1[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dti10 {
+                        s.tic1 = f.tfn;
+                        for isea in 1..=nsea {
+                            iceh[isea] = m.iicehmin.max(m.iicehfac * f.fan[field_cell(m, isea)]);
+                        }
+                        dti10 = 0.;
                         flmap = true;
                     }
                 }
@@ -1745,6 +1764,18 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
 
                 if flsou {
+                    let reflection = |i: usize| {
+                        use ww3_kernels::ref1::Reflection;
+                        if m.ref1.is_none() { return Reflection::default(); }
+                        let cell = (m.mapsf[i-1+2*nsea]-1) as usize;
+                        let mut c = m.reflc[i];
+                        c[3] *= berg[i];
+                        let fac = if m.flagll { f32::from_bits(0x3716feb5) } else { 1. };
+                        let (dx,dy) = if m.gtype == 1 { (m.sx*m.clats[i-1],m.sy) }
+                            else { (metrics.hpfac[cell],metrics.hqfac[cell]) };
+                        Reflection { c, d:m.refld[i], dx:dx/fac, dy:dy/fac, berg:berg[i],
+                            tx:m.trnx.get(cell).copied().unwrap_or(1.), ty:m.trny.get(cell).copied().unwrap_or(1.) }
+                    };
                     let point = |isea: usize, s: &State| SrcePoint {
                         srce_call: SRCE_DIRECT,
                         it,
@@ -1754,12 +1785,13 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                         ustar: s.ust[isea],
                         ustdir: s.ustdir[isea],
                         ice: s.ice[isea],
+                        reflection: reflection(isea),
+                        ice_coef: r.ice_params.each_ref().map(|f| f.as_ref().map_or(0., |v| v.fan[field_cell(m, isea)])),
                         dtg,
                         dair: DAIR,
                         coef: 1.,
-                        // BT1: W3SBT4's inputs, never read.
-                        d50: 0.,
-                        psic: 0.,
+                        d50: m.sed_d50.get(isea).copied().unwrap_or(0.),
+                        psic: m.sed_psic.get(isea).copied().unwrap_or(0.),
                     };
                     if let Some(d) = device.as_deref_mut() {
                         let pts: Vec<_> = (1..=nsea).map(|i| point(i, &s)).collect();
@@ -1818,11 +1850,13 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                 ustar: *t.ust,
                                 ustdir: *t.ustdir,
                                 ice: s.ice[isea],
+                                reflection: reflection(isea),
+                                ice_coef: r.ice_params.each_ref().map(|f| f.as_ref().map_or(0., |v| v.fan[field_cell(m, isea)])),
                                 dtg,
                                 dair: DAIR,
                                 coef: 1.,
-                                d50: 0.,
-                                psic: 0.,
+                                d50: m.sed_d50.get(isea).copied().unwrap_or(0.),
+                                psic: m.sed_psic.get(isea).copied().unwrap_or(0.),
                             };
                             let [specinit, dam, wn2, vsln, vsin, vdin, vsnl, vdnl, vsds, vdds, vsbt, vdbt, vsdb, vddb, vs, vd, brlambda] =
                                 sc.bufs.iter_mut().map(|b| b.as_mut_slice()).collect::<Vec<_>>().try_into().ok().unwrap();
@@ -1836,7 +1870,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                 whitecap: t.whitecap,
                                 sin_out: &mut sc.sin_out,
                                 spr_out: &mut sc.spr_out,
-                                bedform: &mut [],
+                                bedform: &mut [0.; 3],
                             };
                             let (a, b) = (1 + nk2 * isea, nk2 * isea + nk + 1);
                             w3srce(&p, &tables, &q, t.spec, &wn[a..b], &cg[a..b], &mut w, &mut sc.out, 0);
@@ -1872,7 +1906,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                             whitecap: &mut whitecap[4 * isea..4 * (isea + 1)],
                             sin_out: &mut sin_out,
                             spr_out: &mut spr_out,
-                            bedform: &mut [],
+                            bedform: &mut [0.; 3],
                         };
                         let spec = &mut s.va[nspec * isea..nspec * (isea + 1)];
                         let (a, b) = (1 + nk2 * isea, nk2 * isea + nk + 1);
@@ -1893,6 +1927,13 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 if let Some(l) = lay.as_ref() {
                     if (0..5).any(|j| flout[j] && dsec21(time, tonext[j]) == 0.) {
                         gather_out(comm, l, nspec, &mut s, &mut dtdyn, &mut fcut, &mut src, &mut whitecap);
+                    }
+                }
+                if p.fld2.enabled != 0 && flsou {
+                    for i in 1..=nsea {
+                        if mapsta[(m.mapsf[i - 1 + 2 * nsea] - 1) as usize] == 1 {
+                            s.fpis[i] = src[i].fpi;
+                        }
                     }
                 }
                 // The only reads of the resident spectrum: what an output due now needs.
@@ -1960,7 +2001,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                         } else if JS[j] == 2 {
                             if let Some(f) = pnt.as_mut() {
                                 let w = Winds { ua: &ua, ud: &ud, asv: &asv, cx: &cx, cy: &cy };
-                                write_points(f, time, &pts, m, &mapsta, &s.va, &dw, &cg, &s.ice, &w);
+                                write_points(f, time, &pts, m, &mapsta, &s.va, &dw, &cg, &s.ice, &iceh, &w);
                             }
                         } else if JS[j] == 3 {
                             let q = TrackFields {
@@ -2019,7 +2060,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 break;
             }
         }
-        for f in [r.level.as_mut(), r.ice.as_mut()].into_iter().flatten() {
+        for f in [r.level.as_mut(), r.ice.as_mut()].into_iter().chain(r.ice_params.iter_mut().map(Option::as_mut)).flatten() {
             f.off = f.last;
         }
         if dsec21(time0, timen) <= 0. {
@@ -2053,6 +2094,7 @@ fn write_points(
     dw: &[Real],
     cg: &[Real],
     ice: &[Real],
+    iceh: &[Real],
     w: &Winds,
 ) {
     let (nth, nk, ny) = (m.nth as usize, m.nk as usize, m.ny);
@@ -2098,7 +2140,8 @@ fn write_points(
 
         let mut b = vec![0u8; 12]; // W3IOPO zeroes IW, II, IL before it writes them.
         let iceo = rd[0] * ice[is[0]] + rd[1] * ice[is[1]] + rd[2] * ice[is[2]] + rd[3] * ice[is[3]];
-        for v in [dpo, wao, wdo, aso, cao, cdo, iceo, sum(0.5), sum(1000.)] {
+        let iceho = rd[0] * iceh[is[0]] + rd[1] * iceh[is[1]] + rd[2] * iceh[is[2]] + rd[3] * iceh[is[3]];
+        for v in [dpo, wao, wdo, aso, cao, cdo, iceo, iceho, sum(1000.)] {
             be_f(&mut b, v);
         }
         text(&mut b, "ww3", 13);
@@ -2117,4 +2160,25 @@ fn write_points(
         }
         pnt.record(&b);
     }
+}
+
+fn point_file(dir: &str, m: &ModDef, pts: &[Point]) -> Out {
+    let mut f = Out::new(&format!("{dir}/out_pnt.ww3"));
+    let mut h = Vec::new();
+    text(&mut h, "WAVEWATCH III POINT OUTPUT FILE", 31);
+    text(&mut h, "2021-04-06", 10);
+    for v in [m.nk, m.nth, pts.len() as i32] {
+        h.extend_from_slice(&v.to_be_bytes());
+    }
+    f.record(&h);
+    let mut h = Vec::new();
+    for q in pts {
+        be_f(&mut h, q.x);
+        be_f(&mut h, q.y);
+    }
+    for q in pts {
+        text(&mut h, &q.name, 40);
+    }
+    f.record(&h);
+    f
 }
