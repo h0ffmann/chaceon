@@ -99,15 +99,27 @@ node 84. The port follows the gather order in `pdlib_field_vec.F90:1309-1333`
 for this diagnostic. These runs use the
 existing reference grid and do not establish independent grid-writer parity.
 
-For the same-input comparison, place the MetOcean `mod_def.ww3`,
-`restart.ww3` and shell namelist in a fresh directory alongside each
-run. Use the same rank count for the MetOcean and Rust forecasts. For
-the first-step replay, set the stop time and final restart time in
-both namelists to `20100801 000010`. Build and launch Rust as in the
-MPI and CUDA commands below, then compare every file.
+### Full MetOcean CUDA replay
+
+Set `ref` to the absolute directory of the two-rank MetOcean LIMON
+forecast from `scripts/ww3_gpu_pair.sh`. It must contain both restarts
+and both output files. Keep its 10-second time step and the original
+stop and final restart time of `20100801 001000` for 60 steps.
+For a first-step replay use `20100801 000010` on both sides instead.
+
+Run from the Chaceon root with Open MPI and ParMETIS as listed in
+[VERSIONS.md](../../VERSIONS.md). The commands below use an RTX 4090
+and require owner supervision for the CUDA run.
 
 ```bash
 set -eu
+cargo build --manifest-path rust/Cargo.toml --release -p spirv_shel \
+    --bin cuda_shel --features cuda,pdlib-mpi
+just ptx-native
+port=$(mktemp -d)
+cp "$ref/"{ww3_shel.nml,mod_def.ww3,restart.ww3} "$port/"
+OMP_NUM_THREADS=1 mpirun -n 2 rust/target/release/cuda_shel \
+    rust/gpu-cuda/out/chaceon_sm89.cubin "$port"
 for f in mod_def restart restart001 out_grd out_pnt; do
     cmp "$ref/$f.ww3" "$port/$f.ww3"
 done
