@@ -86,6 +86,7 @@ struct Gpu {
     sources: [Buffer; 16],
     buffers: [Vec<Buffer>; 3],
     tables: [bool; 3],
+    boundary_bound: bool,
     va: Buffer,
     xy: [u32; 3],
     dispatches: usize,
@@ -107,7 +108,7 @@ impl Gpu {
             check(cuDevicePrimaryCtxRetain(&mut ctx, 0));
             check(cuCtxSetCurrent(ctx));
             check(cuModuleLoad(&mut module, path.as_ptr()));
-            for (f, name) in functions.iter_mut().zip([c"xyp3", c"ktp3", c"srce"]) {
+            for (f, name) in functions.iter_mut().zip([c"xyp3_bnd", c"ktp3", c"srce"]) {
                 check(cuModuleGetFunction(f, module, name.as_ptr()));
             }
         }
@@ -117,8 +118,8 @@ impl Gpu {
             sources: std::array::from_fn(|_| Buffer::default()),
             transport: std::array::from_fn(|_| Buffer::default()),
             implicit: std::array::from_fn(|_| Buffer::default()),
-            buffers: [41, 26, 56].map(|n| (0..n).map(|_| Buffer::default()).collect()),
-            tables: [false; 3],
+            buffers: [45, 26, 56].map(|n| (0..n).map(|_| Buffer::default()).collect()),
+            tables: [false; 3], boundary_bound: false,
             va: Buffer::default(),
             xy: [0; 3],
             dispatches: 0,
@@ -204,7 +205,7 @@ impl Gpu {
             };
             words.push((b.size / width) as u64);
         }
-        assert_eq!(words.len(), [80, 51, 83][k]);
+        assert_eq!(words.len(), [88, 51, 83][k]);
         let mut args: Vec<Handle> = words
             .iter_mut()
             .map(|x| std::ptr::from_mut(x).cast())

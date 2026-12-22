@@ -113,14 +113,20 @@ happens per step. `spirv_shel` prints the bytes moved (v, `scripts/spirv_pair.sh
 "To the device" is one spectrum, plus another for `W3UINI` on a wind start. "To the host" is the outputs. `W3SRCE`'s
 scalars, `UST` among them, still return per step, since the host owns them.
 
-## How far it reaches
+## Structured boundary replay
+
+(v) The CPU and RTX 4090 CUDA runs with boundary input, after its end and with the file
+missing passed strict comparison against the ww3-gpu Fortran build at `5123f40d`.
+See [W3IOBC](W3IOBC.md) for commands. Ice runs are recorded in [W3ULEV](W3ULEV.md).
+
+## Scope of the original CPU Vulkan runs
 
 | Not reached ⚠ | Why |
 |---|---|
 | A real GPU | CPU Vulkan only |
-| PTX execution | `xyp3` and `ktp3` build and assemble, and never ran |
+| PTX execution | `xyp3` and `ktp3` were outside this CPU Vulkan comparison |
 | `wind.ww3` | `W3FLDG`'s path ran on `current.ww3` only |
-| Water levels, ice, icebergs, boundary input | refused; these runs have no `nest.ww3`, so `W3IOBC` clears `FLBPI` |
+| Water levels, ice, icebergs, boundary input | these runs have no `nest.ww3`, so `W3IOBC` clears `FLBPI` |
 | `TRFLAG` 1 and 2 | `ww3_tp2.15` has 4 |
 | Track output, partitions, `MPI`, tripole, SMC, unstructured grids | not ported, and refused where they could be asked for |
 | `ww3_prep` | its files still come from the Fortran; `ww3_grid` and `ww3_strt` have Rust ports (`WW3_GRID.md`, `WW3_STRT.md`) |

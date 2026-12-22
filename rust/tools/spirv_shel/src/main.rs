@@ -38,6 +38,7 @@ struct Gpu {
     va: Option<Buffer>,
     /// Tables that only need one upload, by pipeline.
     tables: [bool; 3],
+    boundary_bound: bool,
     dispatches: u64,
     /// `VA` bytes moved, host to device and device to host.
     up: u64,
@@ -112,7 +113,7 @@ impl Gpu {
                 .unwrap();
             let memory = instance.get_physical_device_memory_properties(phys);
             let module = device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).unwrap();
-            let xyp3 = pipe(&device, module, c"xyp3", 41);
+            let xyp3 = pipe(&device, module, c"xyp3_bnd", 45);
             let ktp3 = pipe(&device, module, c"ktp3", 26);
             let srce = pipe(&device, module, c"srce", 56);
             let pool = device
@@ -128,7 +129,7 @@ impl Gpu {
                 .unwrap()[0];
             let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).unwrap();
             let queue = device.get_device_queue(family, 0);
-            Self { device, memory, queue, cmd, fence, xyp3, ktp3, srce, va: None, tables: [false; 3], dispatches: 0, up: 0, down: 0 }
+            Self { device, memory, queue, cmd, fence, xyp3, ktp3, srce, va: None, tables: [false; 3], boundary_bound: false, dispatches: 0, up: 0, down: 0 }
         }
     }
 

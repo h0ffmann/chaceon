@@ -34,7 +34,7 @@ w3wavemd:w3wave	model/src/w3wavemd.F90:228-2899	2672	translated	only the time an
 ww3_shel:ww3_shel	model/src/ww3_shel.F90	2921	translated	only the outer loop and namelist keys ts1 reaches; rust/port_report/WW3_SHEL_TS1.md	rust/tools/ww3_shel/src/main.rs
 w3pro3md:w3map3	model/src/w3pro3md.F90:113-489	377	host	GTYPE < 3 branch, just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/grid.rs
 w3pro3md:w3mapt	model/src/w3pro3md.F90:491-589	99	host	just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/grid.rs
-w3pro3md:w3xyp3	model/src/w3pro3md.F90:591-1420	830	spirv	just tp-all, then scripts/spirv_pair.sh on 16 cases, byte-identical on lavapipe; rust/port_report/W3PRO3.md	rust/crates/ww3-kernels/src/pro3.rs
+w3pro3md:w3xyp3	model/src/w3pro3md.F90:591-1420	830	spirv	just tp-all, then scripts/spirv_pair.sh on 16 cases, byte-identical on lavapipe; ww3-gpu nested input, EOF and missing file exact on CPU and CUDA (W3IOBC.md); rust/port_report/W3PRO3.md	rust/crates/ww3-kernels/src/pro3.rs
 w3pro3md:w3ktp3	model/src/w3pro3md.F90:1422-1864	443	spirv	just tp-all, then scripts/spirv_pair.sh on 16 cases, byte-identical on lavapipe; rust/port_report/W3PRO3.md	rust/crates/ww3-kernels/src/pro3.rs
 w3uqckmd:w3qck1	model/src/w3uqckmd.F90:117-477	361	spirv	just tp-all, then scripts/spirv_pair.sh on 16 cases, byte-identical on lavapipe; rust/port_report/W3PRO3.md	rust/crates/ww3-kernels/src/pro3.rs
 w3uqckmd:w3qck2	model/src/w3uqckmd.F90:514-885	372	spirv	just tp-all, then scripts/spirv_pair.sh on 16 cases, byte-identical on lavapipe; rust/port_report/W3PRO3.md	rust/crates/ww3-kernels/src/pro3.rs

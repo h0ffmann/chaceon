@@ -165,6 +165,7 @@ impl NestIn {
     /// The `W3XYP3` argument at `time`.
     pub fn at(&self, nspec: usize, time: Time) -> Xyp3Bnd<'_> {
         Xyp3Bnd {
+            enabled: self.flbpi,
             t0: dsec21(self.tbpi0, time),
             t0n: dsec21(self.tbpi0, self.tbpin),
             nspec,

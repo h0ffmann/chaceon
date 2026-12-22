@@ -4,7 +4,7 @@
 
 use cuda_std::prelude::*;
 use ww3_kernels::pro3::{
-    Ktp3Params, Ktp3Point, Ktp3Tables, Ktp3Work, NoBoundary, Xyp3Params, Xyp3Tables, Xyp3Work, w3ktp3, w3xyp3_va,
+    Ktp3Params, Ktp3Point, Ktp3Tables, Ktp3Work, Xyp3Bnd, Xyp3Params, Xyp3Tables, Xyp3Work, w3ktp3, w3xyp3_va,
 };
 use ww3_kernels::flx1::{Flx1In, Flx1Out, w3flx1};
 use ww3_kernels::flx2::{Flx2In, Flx2Out, Flx2Params, w3flx2};
@@ -516,7 +516,7 @@ pub unsafe fn srce(
 /// Each pointer holds its length, and each thread writes only its own block.
 #[kernel]
 #[allow(improper_ctypes_definitions, clippy::too_many_arguments)]
-pub unsafe fn xyp3(
+pub unsafe fn xyp3_bnd(
     p: &Xyp3Params,
     comps: u32,
     yfirst: u32,
@@ -575,6 +575,10 @@ pub unsafe fn xyp3(
     fla_len: usize,
     va: *mut Real,
     va_len: usize,
+    times: &[Real],
+    isbpi: &[i32],
+    bbpi0: &[Real],
+    bbpin: &[Real],
 ) {
     let comp = thread::index_1d() as usize;
     if comp as u32 >= comps {
@@ -598,7 +602,11 @@ pub unsafe fn xyp3(
     let va = unsafe { core::slice::from_raw_parts_mut(va, va_len) };
     let t = Xyp3Tables { sig, ecos, esin, mapsf, mapsta, mapstx, mapaxy, mapcxy, mapx2, mapy2, maptrn, clats, dpdx, dpdy, dqdx, dqdy, gsqrt, cg, cx, cy, atrnx, atrny };
     let mut w = Xyp3Work { iixy1, iixy2, iixy3, iixy4, rdi1, rdi2, rdi3, rdi4, vlcflx, vlcfly, cxtot, cytot, aq, fla };
-    w3xyp3_va(p, &t, comp as i32 + 1, dtg, yfirst != 0, comp, comps as usize, 0, va, vq, &mut w, NoBoundary);
+    let bnd = Xyp3Bnd {
+        t0: times[0], t0n: times[1], nspec: comps as usize,
+        enabled: times[2] != 0., isbpi, bbpi0, bbpin,
+    };
+    w3xyp3_va(p, &t, comp as i32 + 1, dtg, yfirst != 0, comp, comps as usize, 0, va, vq, &mut w, bnd);
 }
 
 /// One thread per active sea point.

@@ -6,7 +6,7 @@
 use spirv_std::glam::UVec3;
 use spirv_std::spirv;
 use ww3_kernels::pro3::{
-    Ktp3Params, Ktp3Point, Ktp3Tables, Ktp3Work, NoBoundary, Xyp3Params, Xyp3Tables, Xyp3Work, w3ktp3, w3xyp3_va,
+    Ktp3Params, Ktp3Point, Ktp3Tables, Ktp3Work, Xyp3Bnd, Xyp3Params, Xyp3Tables, Xyp3Work, w3ktp3, w3xyp3_va,
 };
 use ww3_kernels::flx1::{Flx1In, Flx1Out, w3flx1};
 use ww3_kernels::flx2::{Flx2In, Flx2Out, Flx2Params, w3flx2};
@@ -312,7 +312,7 @@ pub fn srce(
 /// `YFIRST`, `dtg` the step.
 #[spirv(compute(threads(64)))]
 #[allow(clippy::too_many_arguments)]
-pub fn xyp3(
+pub fn xyp3_bnd(
     #[spirv(global_invocation_id)] id: UVec3,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] p: &Xyp3Params,
     #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] call: &[i32; 2],
@@ -355,6 +355,10 @@ pub fn xyp3(
     #[spirv(storage_buffer, descriptor_set = 0, binding = 38)] aq: &mut [Real],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 39)] fla: &mut [Real],
     #[spirv(storage_buffer, descriptor_set = 0, binding = 40)] va: &mut [Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 41)] times: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 42)] isbpi: &[i32],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 43)] bbpi0: &[Real],
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 44)] bbpin: &[Real],
 ) {
     let comp = id.x as usize;
     if comp as i32 >= call[0] {
@@ -362,7 +366,11 @@ pub fn xyp3(
     }
     let t = Xyp3Tables { sig, ecos, esin, mapsf, mapsta, mapstx, mapaxy, mapcxy, mapx2, mapy2, maptrn, clats, dpdx, dpdy, dqdx, dqdy, gsqrt, cg, cx, cy, atrnx, atrny };
     let mut w = Xyp3Work { iixy1, iixy2, iixy3, iixy4, rdi1, rdi2, rdi3, rdi4, vlcflx, vlcfly, cxtot, cytot, aq, fla };
-    w3xyp3_va(p, &t, comp as i32 + 1, *dtg, call[1] != 0, comp, call[0] as usize, 0, va, vq, &mut w, NoBoundary);
+    let bnd = Xyp3Bnd {
+        t0: times[0], t0n: times[1], nspec: call[0] as usize,
+        enabled: times[2] != 0., isbpi, bbpi0, bbpin,
+    };
+    w3xyp3_va(p, &t, comp as i32 + 1, *dtg, call[1] != 0, comp, call[0] as usize, 0, va, vq, &mut w, bnd);
 }
 
 /// One thread per active sea point.
