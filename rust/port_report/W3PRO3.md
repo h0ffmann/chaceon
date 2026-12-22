@@ -175,3 +175,10 @@ for t in "$cpu" "$cuda"; do
     done
 done
 ```
+
+(v) The short homogeneous-wind replay in [W3OUTG](W3OUTG.md#homogeneous-wind-and-rank-local-vector-groups)
+also matched the fork on CUDA at two and five ranks. Run the structured MPI
+commands above with that case's one-minute stop and final restart. Both
+rank counts matched the entire gridded, point and restart files. The
+five-rank run exercises a different scalar remainder on each side of the
+uneven point distribution.

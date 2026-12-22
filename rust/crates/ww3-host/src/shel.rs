@@ -839,29 +839,8 @@ fn mapstx_fill(m: &ModDef, mapsta: &[i32], x: &mut [i32]) {
     }
 }
 
-// One lane of glibc 2.44 _ZGVbN4v_cosf, as in ww3-gpu
-// kokkos/tools/libm_bits/glibc_mathf.hpp:503-510,534-547.
-fn wind_cos(x: Real) -> Real {
-    if !(x.abs() <= 10000.) {
-        return sincosf(x).1;
-    }
-    let f = f32::from_bits;
-    let shifted = (f(0x3fc90fdb) + x) * f(0x3ea2f983) + f(0x4b400000);
-    let y = (shifted - f(0x4b400000)) - 0.5;
-    let mut r = x - y * f(0x40490000);
-    r -= y * f(0x3a7da000);
-    r -= y * f(0x34222000);
-    r -= y * f(0x2cb4611a);
-    let r2 = r * r;
-    let rs = f(r.to_bits() ^ (shifted.to_bits() << 31));
-    let mut p = f(0x362edef8) * r2 + f(0xb94fb7ff);
-    p = p * r2 + f(0x3c08876a);
-    p = p * r2 + f(0xbe2aaaa6);
-    rs + (r2 * p) * rs
-}
-
 /// `W3UINI`: a fetch-limited JONSWAP with `COS**2` spreading, at every sea point.
-fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
+fn w3uini(m: &ModDef, ranks: usize, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va: &mut [Real]) {
     let (nsea, nk, nth) = (m.nsea as usize, m.nk as usize, m.nth as usize);
     let (nspec, nk2) = (nk * nth, nk + 2);
     va.fill(0.);
@@ -880,6 +859,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let alfa = 0.076 / xstar.powf(0.22);
         let fp = fstar * GRAV / u10c;
         let yln = gamma.ln();
+        let (jsea, nseal) = iogo::sea_lane(isea, nsea, ranks);
         for ik in 1..=nk {
             let fr = m.sig[ik] * TPIINV;
             let fr2 = fr * fr;
@@ -891,7 +871,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
             let cc = (-50f32).max(-0.5 * (r * r));
             // WW3@c0eacbc4 w3updtmd.F90:1225-1253 groups EXP by sea point and COS by direction.
             let exp = |x: Real| if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) {
-                ww3_kernels::mvec::exp(x, isea as i32, nsea as i32, 1)
+                ww3_kernels::mvec::exp(x, jsea, nseal, 1)
             } else {
                 x.exp()
             };
@@ -900,7 +880,7 @@ fn w3uini(m: &ModDef, g: &Metrics, u10: &[Real], u10d: &[Real], cg: &[Real], va:
         let mut d1int: Real = 0.;
         for ith in 0..nth {
             let angle = m.th[ith] - u10d[isea];
-            let v = (0f32).max(if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) && ith < nth / 4 * 4 { wind_cos(angle) } else { angle.cos() });
+            let v = (0f32).max(if ww3_kernels::mvec::x86_math(m.is_ww3_gpu() as u32) && ith < nth / 4 * 4 { ww3_kernels::mvec::cos(angle) } else { angle.cos() });
             d1[ith] = v * v;
             d1int += d1[ith];
         }
@@ -1393,7 +1373,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
 
                 if fliwnd {
-                    w3uini(m, &metrics, &u10, &u10d, &cg, &mut s.va);
+                    w3uini(m, size, &metrics, &u10, &u10d, &cg, &mut s.va);
                     fliwnd = false;
                     if let Some(d) = device.as_deref_mut() {
                         d.va_write(&s.va[nspec..]);
@@ -2008,6 +1988,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                     w3cprt(&p, &CprtInput { va: &s.va, cg: &cg, wn: &wn, dw: &dw, u10: &u10, u10d: &u10d, asf: &s.asf, mapsta: &mapsta })
                                 });
                                 let mut g = Input {
+                                    point_ranks: size,
                                     time,
                                     va: &s.va,
                                     mapsta: &mapsta,

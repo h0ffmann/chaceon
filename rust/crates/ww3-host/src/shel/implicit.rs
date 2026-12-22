@@ -146,6 +146,7 @@ pub fn run(m: &ModDef, mut r: Run, dir: &str, backend: &mut dyn crate::pdlib::So
             grd.as_mut().unwrap().write(
                 m,
                 &mut Input {
+                    point_ranks: 1, // PDLIB does not use cyclic structured ownership.
                     time,
                     va: &s.va,
                     mapsta: &sta,
