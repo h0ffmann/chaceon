@@ -274,6 +274,8 @@ impl Gpu {
     }
 }
 
+impl ww3_host::shel::DeviceExchange for Gpu {}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let (spv, dir) = (args.next().expect("spv"), args.next().expect("case directory"));

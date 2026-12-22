@@ -137,3 +137,41 @@ The cell for a point exactly on a node assumes `W3GFCL` walks a bucket's cells i
 ## Timing
 
 None: this is a laptop in Docker, and lavapipe says nothing about a GPU.
+
+## Structured MPI on CUDA
+
+(v) Each rank runs point kernels for its own sea points. Before W3XYP3,
+W3GATH packs remote bins on the device and stages them through host memory
+for MPI_Alltoallv. Each rank propagates its assigned components. W3SCAT
+reverses the exchange. Each rank still allocates the full device spectrum.
+The comparison used one RTX 4090 shared by the ranks. Multi-GPU scaling
+and GPU-aware MPI remain unverified ⚠.
+
+(v) With ww3-gpu's `switch_lab_mpi` and its Fortran path at `5123f40d`,
+CPU and CUDA matched at two and three ranks for `ww3_tp1.1` and
+`ww3_tp2.1`, and at four ranks for `ww3_tp2.1`. The latter case writes
+no point file. The [shallow boundary case](W3ULEV.md) matched at one
+and two ranks, and at two ranks against MetOcean 7.14 `92e2cf66`.
+
+Build the CUDA runner with `--features cuda,mpi` and the CPU shell with
+`--features mpi`. Use the matching reference grid and cold restart.
+For propagation, use the input namelists with the final restart requested
+as in `scripts/ww3_gpu_pair.sh`. For the shallow case also copy the
+reference boundary file. Run in fresh directories with absolute paths.
+
+```bash
+(cd "$ref" && mpirun -n "$n" "$bin/ww3_shel")
+for t in "$cpu" "$cuda"; do
+    cp "$ref"/{mod_def.ww3,restart.ww3,ww3_shel.nml} "$t/"
+    if test -f "$ref/nest.ww3"; then cp "$ref/nest.ww3" "$t/"; fi
+    if test "$t" = "$cpu"; then
+        mpirun -n "$n" "$release/ww3_shel" "$t"
+    else
+        mpirun -n "$n" "$release/cuda_shel" "$cubin" "$t"
+    fi
+    for f in out_grd out_pnt restart001; do
+        if test "$f" = out_pnt && ! test -e "$ref/$f.ww3" && ! test -e "$t/$f.ww3"; then continue; fi
+        cmp "$ref/$f.ww3" "$t/$f.ww3" || exit 1
+    done
+done
+```

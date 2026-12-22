@@ -41,8 +41,8 @@ w3uqckmd:w3qck2	model/src/w3uqckmd.F90:514-885	372	spirv	just tp-all, then scrip
 w3uqckmd:w3qck3	model/src/w3uqckmd.F90:919-1327	409	spirv	just tp-all, then scripts/spirv_pair.sh on 16 cases, byte-identical on lavapipe; rust/port_report/W3PRO3.md	rust/crates/ww3-kernels/src/pro3.rs
 w3updtmd:w3utrn	model/src/w3updtmd.F90:2735-3121	387	host	TRFLAG 0 and 4, with ice: just forcing-all, linear and exponential; icebergs and TRFLAG 1 and 2 unreached; rust/port_report/W3ULEV.md	rust/crates/ww3-host/src/grid.rs
 w3updtmd:w3dzxy	model/src/w3updtmd.F90:3138-3457	320	host	no tripole, just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/grid.rs
-w3wavemd:w3gath	model/src/w3wavemd.F90:2926-3228	303	host	just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/shel.rs
-w3wavemd:w3scat	model/src/w3wavemd.F90:3244-3545	302	host	just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/shel.rs
+w3wavemd:w3gath	model/src/w3wavemd.F90:2926-3228	303	host	just tp-all; MPI CUDA replay; rust/port_report/W3PRO3.md	rust/tools/spirv_shel/src/cuda_dist.rs
+w3wavemd:w3scat	model/src/w3wavemd.F90:3244-3545	302	host	just tp-all; MPI CUDA replay; rust/port_report/W3PRO3.md	rust/tools/spirv_shel/src/cuda_dist.rs
 w3iorsmd:w3iors	model/src/w3iorsmd.F90:112-1473	1362	host	COLD, CALM, WIND and FULL read, FULL written; COLD, WIND and CALM written (write_start), just strt-pair on 16 cases; just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/iors.rs
 w3iopomd:w3iopp	model/src/w3iopomd.F90:138-593	456	host	rectilinear grid, just tp-all; rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/shel.rs
 w3gsrumd:getpqr	model/src/w3gsrumd.F90:7853-7960	108	host	just tp-all (ww3_tp2.4 needs its rounding); rust/port_report/W3PRO3.md	rust/crates/ww3-host/src/shel.rs

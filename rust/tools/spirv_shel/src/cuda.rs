@@ -3,6 +3,7 @@
 //! Usage: cuda_shel <chaceon_smXX.cubin> <case directory>.
 mod bindings;
 mod cuda_pdlib;
+mod cuda_dist;
 use bindings::Which;
 use std::ffi::{CString, c_char, c_void};
 use std::ptr::null_mut;
@@ -79,6 +80,7 @@ impl Buffer {
 }
 
 struct Gpu {
+    exchange: Option<cuda_dist::Exchange>,
     module: Handle,
     functions: [Handle; 4],
     implicit: [Buffer; 15],
@@ -108,11 +110,12 @@ impl Gpu {
             check(cuDevicePrimaryCtxRetain(&mut ctx, 0));
             check(cuCtxSetCurrent(ctx));
             check(cuModuleLoad(&mut module, path.as_ptr()));
-            for (f, name) in functions.iter_mut().zip([c"xyp3_bnd", c"ktp3", c"srce", c"ulev"]) {
+            for (f, name) in functions.iter_mut().zip([c"xyp3_dist", c"ktp3", c"srce", c"ulev"]) {
                 check(cuModuleGetFunction(f, module, name.as_ptr()));
             }
         }
         Self {
+            exchange: None,
             module,
             functions,
             sources: std::array::from_fn(|_| Buffer::default()),
@@ -205,7 +208,10 @@ impl Gpu {
             };
             words.push((b.size / width) as u64);
         }
-        assert_eq!(words.len(), [88, 51, 83, 17][k]);
+        if k == 0 {
+            words.push(self.exchange.as_ref().map_or(0, |x| x.owned.ptr));
+        }
+        assert_eq!(words.len(), [89, 51, 83, 17][k]);
         let mut args: Vec<Handle> = words
             .iter_mut()
             .map(|x| std::ptr::from_mut(x).cast())
@@ -233,6 +239,7 @@ impl Gpu {
 impl Drop for Gpu {
     fn drop(&mut self) {
         unsafe {
+            drop(self.exchange.take());
             for b in self
                 .buffers
                 .iter()
@@ -256,11 +263,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let cubin = args.next().expect("cubin");
     let dir = args.next().expect("case directory");
+    #[cfg(not(feature = "mpi"))]
+    for key in ["OMPI_COMM_WORLD_SIZE", "PMI_SIZE"] {
+        if std::env::var(key).ok().and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n > 1) {
+            panic!("build with cuda,mpi before launching multiple ranks");
+        }
+    }
     let (m, r) = read_case(&dir);
     let mut gpu = Gpu::new(&cubin);
     let par = ww3_host::shel::par::Par::init();
-    if par.size() > 1 {
-        assert_eq!(m.gtype, 3);
+    if par.size() > 1 && m.gtype != 3 {
+        ww3_host::shel::run_device_ranks(&m, r, &dir, &par, &mut gpu);
+    } else if par.size() > 1 {
         #[cfg(feature = "pdlib-mpi")]
         ww3_host::shel::implicit::run_distributed(&m, r, &dir, &par, &mut gpu);
         #[cfg(not(feature = "pdlib-mpi"))]
