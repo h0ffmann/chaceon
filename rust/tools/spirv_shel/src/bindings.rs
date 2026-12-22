@@ -41,12 +41,28 @@ impl Device for Gpu {
         }
     }
 
-    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize) {
+    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize, bnd: Option<ww3_kernels::pro3::Xyp3Bnd<'_>>) {
         let (nx, ny, nsea) = (p.nx as usize, p.ny as usize, p.nsea as usize);
         let w = Which::Xyp3;
         self.put(w, 0, bytes(std::slice::from_ref(p)));
         self.put(w, 1, bytes(&[nspec as i32, yfirst as i32]));
         self.put(w, 2, bytes(&[dtg]));
+        // W3IOBC can clear FLBPI at EOF. Keep the allocations but disable the old spectra.
+        if let Some(b) = bnd.filter(|b| !b.isbpi.is_empty()) {
+            self.put(w, 41, bytes(&[b.t0, b.t0n, 1f32]));
+            self.put(w, 42, bytes(b.isbpi));
+            self.put(w, 43, bytes(b.bbpi0));
+            self.put(w, 44, bytes(b.bbpin));
+            self.boundary_bound = true;
+        } else {
+            self.put(w, 41, bytes(&[0f32; 3]));
+            if !self.boundary_bound {
+                self.boundary_bound = true;
+                for i in 42..=44 {
+                    self.scratch(w, i, 4);
+                }
+            }
+        }
         self.put(w, 21, bytes(t.cx));
         self.put(w, 22, bytes(t.cy));
         if !self.tables[0] {

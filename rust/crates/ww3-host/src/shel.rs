@@ -941,7 +941,7 @@ pub trait Device {
     fn va_zero(&mut self, offset: usize, len: usize);
     fn invalidate_ice_tables(&mut self);
     fn whitecap_read(&mut self, w: &mut [Real]);
-    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize);
+    fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize, bnd: Option<ww3_kernels::pro3::Xyp3Bnd<'_>>);
     #[allow(clippy::too_many_arguments)]
     fn ktp3(&mut self, p: &Ktp3Params, t: &Ktp3Tables, pts: &[Ktp3Point], active: &[u32], cg: &[Real], wn: &[Real]);
     #[allow(clippy::too_many_arguments)]
@@ -1030,8 +1030,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
     }
     assert!(!m.fldry, "FLDRY is not implemented");
     let mut nbc = NestIn::new(dir, m.flbpi);
-    // W3IOBC clears FLBPI when there is no nest file, so such a run is a device's too.
-    assert!(device.is_none() || !m.flbpi || !std::path::Path::new(&format!("{dir}/nest.ww3")).exists(), "input boundaries are not implemented on a device");
     let (nth, nk, nsea) = (m.nth as usize, m.nk as usize, m.nsea as usize);
     let (nx, ny) = (m.nx as usize, m.ny as usize);
     let (nspec, nk2) = (nth * nk, nk + 2);
@@ -1614,7 +1612,7 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                         // FLBPI as it stands after this step's read: the end of the file clears it.
                         let bnd = nbc.flbpi.then(|| nbc.at(nspec, time));
                         if let Some(d) = device.as_deref_mut() {
-                            d.xyp3(&px, &tb, dtg, yfirst, nspec);
+                            d.xyp3(&px, &tb, dtg, yfirst, nspec, bnd);
                         } else if let Some(l) = lay.as_ref() {
                             // `DIST`: W3GATH moves each component's values from the ranks that own the sea
                             // points to the rank that owns the component, which runs W3XYP3 on the whole
