@@ -148,7 +148,7 @@ impl ww3_host::pdlib::Solver for Gpu {
         _: &mut [bool],
         sum: &mut [f64],
         stop: &ww3_kernels::pdlib::Stop,
-        mut halo: Option<&mut dyn ww3_host::pdlib::Halo>,
+        halo: Option<&mut dyn ww3_host::pdlib::Halo>,
     ) -> usize {
         use bindings::bytes;
         let n = s.area.len();
@@ -199,9 +199,10 @@ impl ww3_host::pdlib::Solver for Gpu {
                 c"pdlib_solve".as_ptr(),
             ));
         }
+        let mut exchange = halo.map(|h| (cuda_dist::HaloBuffers::new(self.module, h, ns), h));
         let mut iter = 0;
         loop {
-            if halo.is_some() {
+            if exchange.is_some() {
                 config[5] = iter as u32 + 1;
                 self.implicit[0].write(bytes(&config));
             }
@@ -229,35 +230,12 @@ impl ww3_host::pdlib::Solver for Gpu {
 
             self.dispatches += 1;
             let mut result = [0u32];
-            let Some(h) = halo.as_deref_mut() else {
+            let Some((buffers, h)) = exchange.as_mut() else {
                 self.implicit[14].read(&mut result);
                 iter = result[0] as usize - 1;
                 break;
             };
-            // Only halo columns cross the PCIe bus between Gauss-Seidel sweeps.
-            let stride = ns * size_of::<f32>();
-            let base = self.implicit[11].ptr;
-            for &i in h.outgoing() {
-                unsafe {
-                    check(cuMemcpyDtoH_v2(
-                        va[i * ns..].as_mut_ptr().cast(),
-                        base + (i * stride) as u64,
-                        stride,
-                    ))
-                };
-                self.down += stride;
-            }
-            h.sync(va);
-            for &i in h.incoming() {
-                unsafe {
-                    check(cuMemcpyHtoD_v2(
-                        base + (i * stride) as u64,
-                        va[i * ns..].as_ptr().cast(),
-                        stride,
-                    ))
-                };
-                self.up += stride;
-            }
+            buffers.sync(self, *h);
             if iter > stop.max_iter {
                 break;
             }
@@ -272,7 +250,7 @@ impl ww3_host::pdlib::Solver for Gpu {
             iter += 1;
         }
         self.implicit[11].read(va);
-        if halo.is_some() {
+        if exchange.is_some() {
             s.mask(va);
         }
         self.up += size_of_val(va);

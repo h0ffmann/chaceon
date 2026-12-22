@@ -438,6 +438,11 @@ mod distributed {
         fn incoming(&self) -> &[usize] {
             &self.recv
         }
+        fn sync_packed(&self, send: &[f32], recv: &mut [f32]) {
+            assert_eq!(send.len(), self.tx.len());
+            assert_eq!(recv.len(), self.rx.len());
+            self.par.alltoallv(send, &self.sc, recv, &self.rc);
+        }
     }
     pub(super) struct Rank<'a, 'b> {
         pub(super) dist: &'a mut Distributed<'b>,
