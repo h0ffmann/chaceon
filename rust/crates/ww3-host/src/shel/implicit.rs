@@ -113,7 +113,9 @@ pub fn run(m: &ModDef, mut r: Run, dir: &str, backend: &mut dyn crate::pdlib::So
             s.ustdir[i + 1] = UNDEF;
             dtdyn[i + 1] = UNDEF;
             fcut[i + 1] = UNDEF;
-            src[i + 1].charn = UNDEF;
+            if m.is_ww3_gpu() || sta[i] < 0 {
+                src[i + 1].charn = UNDEF;
+            }
         }
     }
     let writer = backend.writer();

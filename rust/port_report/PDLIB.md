@@ -82,6 +82,16 @@ at `92e2cf66`). The Rust MetOcean solve keeps that quotient for the
 convergence check and rounds it for the spectrum update. The gridded
 fields still diverge with this change.
 
+(v) The initial gridded record first differed in Charnock roughness at
+34 wet boundary nodes. MetOcean blanks dry points only in
+`model/src/w3iogomd.F90:3044-3098`. Preserving the initial zero for wet
+boundary nodes makes the complete initial gridded frame byte-identical.
+A separate two-rank forecast stopped at 10 seconds still differs in
+significant wave height and in the restart spectrum. The first spectral
+difference is node 1, bin 253, with MetOcean writing `0x305e1deb` and
+Rust writing zero. The captured MetOcean halo spectra agreed with their
+owners before the first sweep.
+
 To reproduce, set `WW3` to the MetOcean checkout at the stated pin and
 `bin` to its PDLIB build. Use the MPI pair command below with two ranks.
 Run `ww3_grid` again in a sibling directory with the same grid namelist
