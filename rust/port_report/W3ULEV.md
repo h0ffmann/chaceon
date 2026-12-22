@@ -107,7 +107,7 @@ The vector calls can be inspected with
 
 ## Wind and water levels from files
 
-(v) The six-hour `ww3_tp2.15` replay with MetOcean `92e2cf66` matched on CPU
+(v) The six-hour `ww3_tp2.15` replay with MetOcean `92e2cf66` matched on CPU and RTX 4090 CUDA
 on 2026-12-22. The earlier runner first differed at byte 9602 of the initial
 gridded fields, byte 206 of point output and byte 11523 of the final restart.
 The initial field precedes the first level change. The x86-64 build calls
