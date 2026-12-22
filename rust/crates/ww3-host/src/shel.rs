@@ -402,6 +402,7 @@ fn w3uice(
     mapst2: &mut [i32],
     src: &mut [SrceOut],
     nspec: usize,
+    mut device: Option<&mut dyn Device>,
 ) {
     let nsea = m.nsea as usize;
     s.tice = f.tfn;
@@ -409,6 +410,12 @@ fn w3uice(
     for (st2, mi) in mapst2.iter_mut().zip(&mapice) {
         *st2 -= mi;
     }
+    let mut clear = |va: &mut [Real], isea: usize| {
+        va[nspec * isea..nspec * (isea + 1)].fill(0.);
+        if let Some(d) = device.as_deref_mut() {
+            d.va_zero((isea - 1) * nspec, nspec);
+        }
+    };
     for isea in 1..=nsea {
         let c = (m.mapsf[isea - 1 + 2 * nsea] - 1) as usize;
         let fc = field_cell(m, isea);
@@ -420,7 +427,7 @@ fn w3uice(
         if icei >= m.ficen && mapice[c] == 0 {
             mapsta[c] = -mapsta[c].abs();
             mapice[c] = 1;
-            s.va[nspec * isea..nspec * (isea + 1)].fill(0.);
+            clear(&mut s.va, isea);
             src[isea].charn = m.aalpha;
         }
         if icei < m.ficen && mapice[c] == 1 {
@@ -428,13 +435,16 @@ fn w3uice(
             s.ust[isea] = 0.05;
             if mapst2[c] == 0 {
                 mapsta[c] = mapsta[c].abs();
-                s.va[nspec * isea..nspec * (isea + 1)].fill(0.);
+                clear(&mut s.va, isea);
                 src[isea].charn = m.aalpha;
             }
         }
     }
     for (st2, mi) in mapst2.iter_mut().zip(&mapice) {
         *st2 += mi;
+    }
+    if let Some(d) = device {
+        d.invalidate_ice_tables();
     }
 }
 
@@ -928,6 +938,8 @@ fn odd_step(time: Time, dtg: Real) -> i32 {
 pub trait Device {
     fn va_write(&mut self, va: &[Real]);
     fn va_read(&mut self, va: &mut [Real]);
+    fn va_zero(&mut self, offset: usize, len: usize);
+    fn invalidate_ice_tables(&mut self);
     fn whitecap_read(&mut self, w: &mut [Real]);
     fn xyp3(&mut self, p: &Xyp3Params, t: &Xyp3Tables, dtg: Real, yfirst: bool, nspec: usize);
     #[allow(clippy::too_many_arguments)]
@@ -1035,8 +1047,8 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
         assert!(r.ice_params[0].is_some(), "IC1 requires ICE_PARAM1");
     }
     let tables = m.tables(&t);
-    // W3ULEV changes WN, CG and VA, and W3UICE changes VA, between the kernels: a device would need them written back.
-    assert!(device.is_none() || (r.level.is_none() && r.ice.is_none()), "water levels and ice are not implemented on a device");
+    // W3ULEV changes WN, CG and VA between kernels. The device path needs those updates.
+    assert!(device.is_none() || r.level.is_none(), "water levels are not implemented on a device");
 
     // W3INIT.
     let (mut mapsta, mut mapst2) = unpack(&m.maptmp);
@@ -1374,7 +1386,8 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                 }
                 if let Some(f) = r.ice.as_ref().filter(|_| dti0 != 0.) {
                     if s.tice[0] < 0 || dsec21(time, f.tfn) <= 0.5 * dti0 {
-                        w3uice(m, f, &mut s, &mut berg, &mut mapsta, &mut mapst2, &mut src, nspec);
+                        let device_for_ice = device.as_mut().map(|d| &mut **d as &mut dyn Device);
+                        w3uice(m, f, &mut s, &mut berg, &mut mapsta, &mut mapst2, &mut src, nspec, device_for_ice);
                         dti0 = 0.;
                         flmap = true;
                     }
@@ -1803,7 +1816,6 @@ fn run_impl(m: &ModDef, mut r: Run, dir: &str, mut device: Option<&mut dyn Devic
                                 (dtdyn[isea], fcut[isea]) = (src[isea].dtdyn, src[isea].fcut);
                             } else {
                                 (s.ust[isea], s.ustdir[isea], dtdyn[isea], fcut[isea]) = (UNDEF, UNDEF, UNDEF, UNDEF);
-                                src[isea] = SrceOut::default();
                             }
                         }
                     }

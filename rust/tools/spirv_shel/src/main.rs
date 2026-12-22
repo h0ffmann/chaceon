@@ -254,6 +254,14 @@ impl Gpu {
         self.up += size_of_val(va) as u64;
     }
 
+    fn zero_spectrum(&mut self, offset: usize, len: usize) {
+        let b = self.va.as_ref().unwrap();
+        let offset = offset * size_of::<Real>();
+        let bytes = len * size_of::<Real>();
+        assert!(offset + bytes <= b.size);
+        unsafe { b.map.add(offset).write_bytes(0, bytes) };
+    }
+
     fn download(&mut self, va: &mut [Real]) {
         let b = self.va.as_ref().unwrap();
         unsafe { std::ptr::copy_nonoverlapping(b.map, va.as_mut_ptr().cast::<u8>(), size_of_val(va)) };

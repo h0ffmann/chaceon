@@ -32,3 +32,31 @@ with `CICE0 < CICEN`, linear and exponential, both together, homogeneous input, 
 ## Timing
 
 None.
+
+## Resident ice updates against ww3-gpu
+
+(v) The structured IC0 CUDA replay on 2026-12-22 used an RTX 4090 and the
+ww3-gpu fork at `c0eacbc4`. Both restarts, the grid, gridded fields and
+point spectra matched byte for byte. The freeze transition clears the
+affected spectrum columns on the device. The thaw transition also
+clears its changed columns. Both transitions refresh the propagation
+tables and source active mask. Source diagnostics at inactive points
+retain the host values, including fields read by output after a freeze.
+
+Start with the `default_20` inputs prepared by `scripts/ww3_gpu_pair.sh`
+with `switch_lab_shrd`. Enable homogeneous ice concentration in both
+shell namelists and append three ICE entries with values 0, 0.9 and 0
+at `19680606 000000`, `001500` and `003000`. Set the stop and final
+restart to `19680606 004500` and gridded output to 900 seconds. Run the
+reference and CUDA shells in fresh directories `ref` and `port` with
+their respective grid and cold restart. Under owner supervision run
+the following from the Chaceon root.
+
+```bash
+set -eu
+OMP_NUM_THREADS=1 rust/target/release/cuda_shel \
+    rust/gpu-cuda/out/chaceon_sm89.cubin "$port"
+for f in mod_def restart restart001 out_grd out_pnt; do
+    cmp "$ref/$f.ww3" "$port/$f.ww3"
+done
+```
