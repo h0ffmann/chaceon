@@ -177,8 +177,17 @@ done
 ```
 
 (v) The short homogeneous-wind replay in [W3OUTG](W3OUTG.md#homogeneous-wind-and-rank-local-vector-groups)
-also matched the fork on CUDA at two and five ranks. Run the structured MPI
+matched both MetOcean 7.14 `92e2cf66` and the fork `5123f40d` on CPU and
+CUDA at two and five ranks. Run the structured MPI
 commands above with that case's one-minute stop and final restart. Both
 rank counts matched the entire gridded, point and restart files. The
 five-rank run exercises a different scalar remainder on each side of the
 uneven point distribution.
+
+
+(v) The full six-hour homogeneous-wind CPU replay also matched MetOcean
+7.14 for `out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3`. Use the
+`ww3_tp2.15` input folder from that pin and the shared-memory switch.
+Apply `scripts/tp215_wind.sed`, keep the original stop time, and request
+the final restart at `20140310 060000`. Run the comparison above with
+one rank, the serial executables and the reference grid and cold restart.
