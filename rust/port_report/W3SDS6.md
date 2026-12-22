@@ -9,7 +9,7 @@ directions, and `S = D * A`. Translated from `model/src/w3src6md.F90:546-741` at
 integer powers are libgcc's `__powisf2`, written out in the kernel.
 
 **Status: `routine`** in `rust/ports.tsv`: every captured call bit-identical, on the host in call and batch layouts and
-in compiled SPIR-V on lavapipe (ADR-0007). It is not called from `W3SRCE` yet, and it has run on no GPU ⚠. The siblings
+in compiled SPIR-V on lavapipe (ADR-0007). (v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for the ww3-gpu model configuration on CPU and CUDA. The siblings
 `W3SPR6`, `W3SIN6`, `W3SWL6` and `W3FLX4` are not part of this port. `LFACTOR`, `TAU_WAVE_ATMOS`, `TAUWINDS` and
 `IRANGE` of the module are not translated either; `IRANGE(1,NSPEC,NTH)` is inlined as `1 + (IK-1)*NTH`.
 

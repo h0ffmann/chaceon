@@ -9,8 +9,7 @@ the port's target `switch_chaceon_shrd`. Translated from `model/src/w3sbt4md.F90
 
 **Status: `routine`** in `rust/ports.tsv`: every captured call bit-identical, on the host in call and batch layouts
 and in compiled SPIR-V on lavapipe (ADR-0007). `W3SRCE` calls it when `SrceParams::btopt` is `BT4`, bit-identical on
-15 127 captured `W3SRCE` calls (`rust/port_report/W3SRCE.md`, "With `BT4`"). No model run uses it yet: the host reads
-`mod_def.ww3` for `BT1` only ⚠. It has run on no GPU ⚠.
+15 127 captured `W3SRCE` calls (`rust/port_report/W3SRCE.md`, "With `BT4`"). (v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for the ww3-gpu model configuration on CPU and CUDA.
 
 ## Arguments
 

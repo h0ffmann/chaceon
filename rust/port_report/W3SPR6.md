@@ -7,7 +7,7 @@ Young's weighted integral (1999, p239), sought only when `4*SQRT(EMEAN) > HSMIN`
 `model/src/w3src6md.F90:121-257` at metocean/WW3 `92e2cf66`. Kernel: `rust/crates/ww3-kernels/src/spr6.rs`.
 
 **Status: `routine`** in `rust/ports.tsv`: every captured call bit-identical, on the host in call and batch layouts and in
-compiled SPIR-V on lavapipe (ADR-0007). `W3SRCE` does not call it (it is wired for `ST4` only) ⚠. It has run on no GPU ⚠.
+compiled SPIR-V on lavapipe (ADR-0007). (v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for the ww3-gpu model configuration on CPU and CUDA.
 
 ## Arguments
 

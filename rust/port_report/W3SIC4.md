@@ -15,4 +15,6 @@ CHACEON_SWITCH="$WW3_GPU/switches/switch_lab_mpi_ic4" \
   bash scripts/ww3_gpu_pair.sh "$WW3" "$IC4_BIN" default_20 iceweak_20 ice1dated_20
 ```
 
-Device execution, other attenuation laws and timing remain unchecked ⚠.
+Other attenuation laws and timing remain unchecked ⚠.
+
+(v) See the [structured switch replays](W3PRO3.md#structured-switch-replays-on-2026-12-22) for CPU and CUDA comparisons.

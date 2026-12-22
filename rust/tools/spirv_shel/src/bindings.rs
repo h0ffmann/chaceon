@@ -172,7 +172,12 @@ impl Device for Gpu {
             self.scratch(w, 47, n * l_sds * 4);
             self.scratch(w, 48, n * l_ids * 4);
             self.scratch(w, 49, n * work_small(p) * 4);
-            self.scratch(w, 50, n * 16);
+            // ST6 writes WCH only. WCC, WCF and WCM retain WW3’s initial UNDEF.
+            if p.st6.enabled != 0 {
+                self.put(w, 50, bytes(&vec![ww3_host::iogo::UNDEF; 4 * n]));
+            } else {
+                self.scratch(w, 50, n * 16);
+            }
             self.scratch(w, 51, n * size_of::<Sin4Out>());
             self.scratch(w, 52, n * size_of::<Spr4Out>());
             self.scratch(w, 55, if p.btopt == ww3_kernels::srce::SRCE_BT4 { n * 3 * 4 } else { 4 });

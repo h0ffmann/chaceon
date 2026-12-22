@@ -192,3 +192,45 @@ uneven point distribution.
 Apply `scripts/tp215_wind.sed`, keep the original stop time, and request
 the final restart at `20140310 060000`. Run the comparison above with
 one rank, the serial executables and the reference grid and cold restart.
+
+## Structured switch replays on 2026-12-22
+
+(v) On x86-64 Linux, the Fortran path of ww3-gpu's WW3 `c0eacbc4`,
+the Rust CPU shell and the Rust CUDA shell on one RTX 4090 wrote identical
+`out_grd.ww3`, `out_pnt.ww3` and `restart001.ww3` for the runs below.
+Each shell read the same reference grid and initial restart. These are
+short switch checks. They do not establish full-duration parity, performance
+or execution of every conditional branch.
+
+| WW3 switch suffix | Case | MPI ranks |
+|---|---|---|
+| shrd, ompg, gfs | ww3_ts1 at 20 m | serial, one thread |
+| mpi, mpi_bt4, st6 | ww3_ts1 at 20 m | 1 |
+| mpi_ic1_is1, mpi_ic4 | ww3_ts1 at 20 m with ice | 1 |
+| mpi_tr1 | ww3_ts1 at 6 m | 1 |
+| mpi_ref1 | ww3_tp1.7 | 2 |
+| mpi_bt4, mpi_tr1, st6 | ww3_tp2.15 | 2 |
+| mpi_ic1_is1, mpi_ic4 | ww3_tp2.15 with ice | 2 |
+
+Use the `switch_lab_` prefix and the reference build for each row.
+Use the input directory and reference preparation from
+`scripts/ww3_gpu_pair.sh`. For ww3_ts1 use `default_20`, `default_6`
+or `iceweak_20` as indicated. Set the stop and restart to
+`19680606 001500` and the field interval to 900 seconds. The grid has one
+sea point. WW3 aborts with code 820 at two ranks. For ww3_tp1.7 set the
+stop and restart to `20120601 001500`. For ww3_tp2.15 use the short
+[W3OUTG procedure](W3OUTG.md#homogeneous-wind-and-rank-local-vector-groups).
+For ice, add homogeneous ICE_CONC and ICE_PARAM1 with one ICE record
+of 0.3 and one IC1 record of 0.00001 after the three wind records.
+For ST6 repeat with `WCC WCF WCH WCM` appended to TYPE%FIELD%LIST.
+Use the [MPI commands above](#structured-mpi-on-cuda) with
+`OMP_NUM_THREADS=1` and omit the MPI launcher for serial cases.
+Require all three output files for these cases.
+
+(v) The first ST6 CUDA run differed at byte 1091 of the ww3_ts1 field
+file. The point spectra and final restart matched. In WW3 `c0eacbc4`,
+`model/src/w3srcemd.F90:1025-1029,1815-1846` clears all four whitecap
+statistics only for ST4. ST6 updates WCH and retains the initial undefined
+values for WCC, WCF and WCM. The device binding now initializes that
+buffer before the first ST6 source dispatch. Both the one-rank ww3_ts1
+and two-rank ww3_tp2.15 runs with those diagnostics passed.
